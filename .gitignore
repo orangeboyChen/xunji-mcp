@@ -1,0 +1,8 @@
+.env*
+!.env.example
+/data/
+/coverage.out
+/xunji-mcp
+__pycache__/
+*.db
+.DS_Store

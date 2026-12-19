@@ -1,0 +1,152 @@
+// Package mcpoauth authorizes ChatGPT to access one Xunji account.
+package mcpoauth
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/mail"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
+	bolt "go.etcd.io/bbolt"
+	"golang.org/x/oauth2"
+)
+
+const (
+	metadataPath = "/.well-known/oauth-protected-resource"
+	authPath     = "/.idp/auth"
+	tokenPath    = "/.idp/token"
+	callbackPath = "/.auth/oidc/callback"
+)
+
+type Config struct {
+	Issuer, ClientID, ClientSecret, Email string
+	Transport                             http.RoundTripper
+	AccountBinding                        string
+}
+
+func (c Config) Validate(origin string) error {
+	email, err := mail.ParseAddress(c.Email)
+	if err != nil || email.Address != c.Email || c.ClientID == "" || c.ClientSecret == "" {
+		return errors.New("set MCP_DEX_CLIENT_ID, MCP_DEX_CLIENT_SECRET and one exact MCP_ALLOWED_EMAIL")
+	}
+	for _, raw := range []string{c.Issuer, origin} {
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") ||
+			(raw == origin && u.EscapedPath() != "" && u.EscapedPath() != "/") {
+			return errors.New("MCP requires an HTTPS MCP_DEX_ISSUER and an HTTPS origin in MCP_PUBLIC_ORIGIN")
+		}
+	}
+	return nil
+}
+
+type server struct {
+	origin, issuer, email, binding string
+	dex                            oauth2.Config
+	client                         *http.Client
+	db                             *bolt.DB
+}
+
+func (c Config) newServer(origin string, db *bolt.DB) *server {
+	origin = strings.TrimSuffix(origin, "/")
+	issuer := strings.TrimSuffix(c.Issuer, "/")
+	return &server{
+		origin: origin, issuer: issuer, email: c.Email, db: db,
+		binding: digest(strings.Join([]string{origin, issuer, c.ClientID, c.ClientSecret, c.Email, c.AccountBinding}, "\x00")),
+		client: &http.Client{
+			Transport: c.Transport, Timeout: 8 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		dex: oauth2.Config{
+			ClientID: c.ClientID, ClientSecret: c.ClientSecret, RedirectURL: origin + callbackPath,
+			Scopes:   []string{"openid", "email"},
+			Endpoint: oauth2.Endpoint{AuthURL: issuer + "/auth", TokenURL: issuer + "/token", AuthStyle: oauth2.AuthStyleInHeader},
+		},
+	}
+}
+
+func (c Config) Mount(mux *http.ServeMux, origin string, db *bolt.DB, handler http.Handler) {
+	s := c.newServer(origin, db)
+	resource := auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
+		Resource: s.origin + "/mcp", AuthorizationServers: []string{s.origin}, BearerMethodsSupported: []string{"header"},
+	})
+	mux.Handle(metadataPath, resource)
+	mux.Handle(metadataPath+"/mcp", resource)
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", s.discovery)
+	mux.Handle("GET "+authPath, private(s.authorize))
+	mux.Handle("POST "+authPath, private(s.authorize))
+	mux.Handle("GET "+callbackPath, private(s.callback))
+	mux.Handle("POST "+tokenPath, private(s.token))
+	protected := auth.RequireBearerToken(s.verify, &auth.RequireBearerTokenOptions{ResourceMetadataURL: s.origin + metadataPath + "/mcp"})(handler)
+	mux.Handle("/mcp", private(protected.ServeHTTP))
+}
+
+func private(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		next(w, r)
+	}
+}
+
+func (s *server) discovery(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"issuer":                                s.origin,
+		"authorization_endpoint":                s.origin + authPath,
+		"token_endpoint":                        s.origin + tokenPath,
+		"client_id_metadata_document_supported": true,
+		"response_types_supported":              []string{"code"},
+		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
+		"token_endpoint_auth_methods_supported": []string{"none"},
+		"code_challenge_methods_supported":      []string{"S256"},
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(value)
+}
+
+func (s *server) validParams(q url.Values) bool {
+	for _, values := range q {
+		if len(values) != 1 {
+			return false
+		}
+	}
+	return (!q.Has("resource") || q.Get("resource") == s.origin+"/mcp") && q.Get("scope") == ""
+}
+
+func (s *server) verify(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+	hash := digest(token)
+	var info *auth.TokenInfo
+	err := s.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucket)
+		if b == nil {
+			return auth.ErrInvalidToken
+		}
+		return b.ForEach(func(_, value []byte) error {
+			var g grant
+			if err := json.Unmarshal(value, &g); err != nil {
+				return err
+			}
+			if g.Kind == "active" && g.Binding == s.binding && g.AccessHash == hash && g.ExpiresAt.After(time.Now()) && g.AccessUntil.After(time.Now()) {
+				info = &auth.TokenInfo{Expiration: g.AccessUntil, UserID: g.Hash}
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	if info == nil {
+		return nil, auth.ErrInvalidToken
+	}
+	return info, nil
+}
