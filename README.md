@@ -112,6 +112,27 @@ For new, simple weighted templates, send a stable `client_id` and `movements` wi
 
 `xunji_list_movements` returns the complete official public **names-only** table in one call, with no arguments. On startup the server fetches the [Foveluy/Xunji-movements README](https://github.com/Foveluy/Xunji-movements), locates the table by its two column labels, checks consecutive numbering and uniqueness, and checks the declared total when present, and atomically writes the name column to `DATA_DIR/official-movement-names.txt`. Deployment therefore needs access to `raw.githubusercontent.com` and a writable data directory when training or templates are enabled. For each official movement in a training record or simple weighted template, select its exact Chinese name from this list and pass it unchanged as `name`. If there is no clear match, ask before writing instead of inventing a name. Neither of these writes needs a movement key. Xunji's training and official plan read APIs also omit native movement keys.
 
+### Add custom actions to templates
+
+Choose official Chinese names from `xunji_list_movements` first. When the user
+explicitly wants an absent action, add an individual action to native `movement`
+with `name`, `custom: true` and its settings; do not supply or guess a key.
+Set `XUNJI_CUSTOM_MOVEMENTS_DATABASE_URL` and a stable, account-specific `XUNJI_CUSTOM_MOVEMENTS_NAMESPACE` to enable this feature. The server
+allocates or reuses a key after explicit confirmation and sends native
+`key`/`label` to Xunji, preserving sets and rest. Template previews do not
+allocate keys. Existing actions still need the original synced identity.
+Recognized custom keys already saved in Agent templates are reused; conflicting
+identities fail rather than being changed silently.
+
+Use a dedicated PostgreSQL database and role with permission to create the
+registry table. All replicas for this account use the same database and
+namespace; the database uniqueness constraint makes concurrent assignments
+reuse the same key. A different account must use a different namespace.
+Provision and protect the database URL as a secret. This only shares custom
+identities, not the existing OAuth state or pending approvals. It does not
+create a global exercise entry upstream or change workout-log and superset
+support.
+
 ### Change progression on an existing native template
 
 Sync the template first and use the original native movement key as the property

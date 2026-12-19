@@ -20,17 +20,18 @@ import (
 )
 
 type config struct {
-	origin, dir, addr string
-	movementNames     []string
-	oauth             mcpoauth.Config
-	keys              xunji.Keys
+	origin, dir, addr                  string
+	movementNames                      []string
+	customDatabaseURL, customNamespace string
+	oauth                              mcpoauth.Config
+	keys                               xunji.Keys
 }
 
 func fromEnv() config {
 	env := func(name string) string { return strings.TrimSpace(os.Getenv(name)) }
 	cfg := config{origin: env("MCP_PUBLIC_ORIGIN"), dir: env("DATA_DIR"), addr: env("LISTEN_ADDR"),
-		oauth: mcpoauth.FromEnv(env),
-		keys:  xunji.Keys{Train: env("XUNJI_TRAIN_KEY"), Food: env("XUNJI_FOOD_KEY"), Search: env("XUNJI_FOOD_SEARCH_KEY"), Body: env("XUNJI_BODY_KEY"), Template: env("XUNJI_TEMPLATE_KEY")}}
+		oauth: mcpoauth.FromEnv(env), customDatabaseURL: env("XUNJI_CUSTOM_MOVEMENTS_DATABASE_URL"), customNamespace: env("XUNJI_CUSTOM_MOVEMENTS_NAMESPACE"),
+		keys: xunji.Keys{Train: env("XUNJI_TRAIN_KEY"), Food: env("XUNJI_FOOD_KEY"), Search: env("XUNJI_FOOD_SEARCH_KEY"), Body: env("XUNJI_BODY_KEY"), Template: env("XUNJI_TEMPLATE_KEY")}}
 	if cfg.dir == "" {
 		cfg.dir = "data"
 	}
@@ -44,23 +45,39 @@ func (c config) open() (http.Handler, func() error, error) {
 	if err := c.oauth.Validate(c.origin); err != nil {
 		return nil, nil, err
 	}
-	mcp := xunji.Handler(c.keys, c.movementNames)
+	var customDB *xunji.CustomRegistry
+	if c.customDatabaseURL != "" && c.keys.Template != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		db, err := xunji.OpenCustomRegistry(ctx, c.customDatabaseURL, c.customNamespace)
+		cancel()
+		if err != nil {
+			return nil, nil, err
+		}
+		customDB = db
+	}
+	closeCustom := func() error {
+		if customDB != nil {
+			customDB.Close()
+		}
+		return nil
+	}
+	mcp := xunji.Handler(c.keys, c.movementNames, customDB)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
 	if !c.oauth.Enabled() {
 		c.oauth.Mount(mux, c.origin, nil, mcp)
-		return mux, func() error { return nil }, nil
+		return mux, closeCustom, nil
 	}
 	if err := os.MkdirAll(c.dir, 0700); err != nil {
-		return nil, nil, err
+		return nil, nil, errors.Join(err, closeCustom())
 	}
 	db, err := bolt.Open(filepath.Join(c.dir, "oauth.db"), 0600, &bolt.Options{Timeout: time.Second})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, errors.Join(err, closeCustom())
 	}
 	c.oauth.AccountBinding = strings.Join([]string{c.keys.Train, c.keys.Food, c.keys.Search, c.keys.Body, c.keys.Template}, "\x00")
 	c.oauth.Mount(mux, c.origin, db, mcp)
-	return mux, db.Close, nil
+	return mux, func() error { return errors.Join(db.Close(), closeCustom()) }, nil
 }
 
 func serve(ctx context.Context, c config) error {

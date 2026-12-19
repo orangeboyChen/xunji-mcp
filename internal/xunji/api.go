@@ -49,6 +49,7 @@ type service struct {
 	movementNames []string
 	client        *http.Client
 	logger        *slog.Logger
+	customDB      *CustomRegistry
 	now           func() time.Time
 	mu            sync.Mutex
 	next          map[string]time.Time

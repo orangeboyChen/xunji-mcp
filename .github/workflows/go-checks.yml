@@ -8,6 +8,18 @@ defaults:
 jobs:
   checks:
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: xunji-fixture
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-go@v7.1.0
@@ -25,6 +37,8 @@ jobs:
           go mod tidy -diff
           go vet ./...
       - name: Run unit and integration tests with the race detector
+        env:
+          XUNJI_TEST_POSTGRES_URL: postgres://postgres:xunji-fixture@127.0.0.1:${{ job.services.postgres.ports[5432] }}/postgres?sslmode=disable
         # Cross-package coverage must not reuse test results from a different source tree.
         run: go test -count=1 -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
       - name: Enforce 90 percent coverage
