@@ -2,8 +2,10 @@ package xunji
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -54,7 +56,19 @@ func (s *service) register(server *mcp.Server) {
 			if p == nil {
 				p = object{}
 			}
+			began := time.Now()
 			result, err := fn(ctx, owner, p)
+			level, outcome := slog.LevelDebug, "ok"
+			switch {
+			case err != nil:
+				level, outcome = slog.LevelWarn, "failed"
+			case name == "confirm":
+				level, outcome = slog.LevelInfo, "confirmed"
+			case strings.HasPrefix(name, "preview_"):
+				level, outcome = slog.LevelInfo, "preview_ready"
+			}
+			s.logger.Log(ctx, level, "xunji tool call",
+				"tool", tool.Name, "outcome", outcome, "duration_ms", time.Since(began).Milliseconds())
 			return nil, result, err
 		})
 	}

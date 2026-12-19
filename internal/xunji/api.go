@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"sync"
@@ -47,6 +48,7 @@ type service struct {
 	keys          Keys
 	movementNames []string
 	client        *http.Client
+	logger        *slog.Logger
 	now           func() time.Time
 	mu            sync.Mutex
 	next          map[string]time.Time
@@ -56,7 +58,7 @@ type service struct {
 }
 
 func newService(keys Keys) *service {
-	return &service{keys: keys, now: time.Now, next: make(map[string]time.Time), cache: make(map[[32]byte]entry), pending: make(map[string]*preview),
+	return &service{keys: keys, logger: slog.Default(), now: time.Now, next: make(map[string]time.Time), cache: make(map[[32]byte]entry), pending: make(map[string]*preview),
 		client: &http.Client{Timeout: 18 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
@@ -161,29 +163,50 @@ func (s *service) call(ctx context.Context, endpoint string, p object) (any, err
 	return result, err
 }
 
-func (s *service) fetch(req *http.Request, endpoint string) (any, time.Duration, error) {
+func (s *service) fetch(req *http.Request, endpoint string) (data any, retryDelay time.Duration, err error) {
+	began := time.Now()
+	status := 0
+	failure := ""
+	defer func() {
+		level, outcome := slog.LevelDebug, "ok"
+		if err != nil {
+			level, outcome = slog.LevelWarn, "failed"
+		}
+		// The path is a compile-time API choice; never log headers, query
+		// parameters, payloads or even raw transport errors.
+		attrs := []any{"path", req.URL.Path, "http_status", status, "outcome", outcome, "duration_ms", time.Since(began).Milliseconds()}
+		if failure != "" {
+			attrs = append(attrs, "failure", failure)
+		}
+		s.logger.Log(req.Context(), level, "xunji upstream request", attrs...)
+	}()
 	res, err := s.client.Do(req)
 	if err != nil {
+		failure = "transport"
 		return nil, 0, errors.New("Xunji connection failed, outcome unknown")
 	}
+	status = res.StatusCode
 	defer res.Body.Close()
 	const limit = 2 << 20
 	raw, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil || len(raw) > limit {
+		failure = "response_body"
 		return nil, 0, errors.New("incomplete or oversized response")
 	}
 	var doc object
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	if !json.Valid(raw) || dec.Decode(&doc) != nil || len(doc) == 0 {
+		failure = "invalid_response"
 		return nil, 0, fmt.Errorf("invalid Xunji response (HTTP %d)", res.StatusCode)
 	}
-	data := doc["res"]
+	data = doc["res"]
 	retry := num(doc["retry_after_ms"])
 	if retry == 0 {
 		retry = num(obj(data)["retry_after_ms"])
 	}
 	if retry > 0 {
+		failure = "rate_limited"
 		return nil, time.Duration(min(retry, 86400000)) * time.Millisecond, fmt.Errorf("Xunji rate limit, retry_after_ms=%d", retry)
 	}
 	template := endpoint == syncTpl || endpoint == mutate
@@ -192,6 +215,7 @@ func (s *service) fetch(req *http.Request, endpoint string) (any, time.Duration,
 	}
 	strict := !template && endpoint != getTrain && endpoint != putTrain && endpoint != plans
 	if res.StatusCode/100 != 2 || doc["success"] == false || (strict && doc["success"] != true) || data == nil || doc["error"] != nil && doc["error"] != false && doc["error"] != "" {
+		failure = "upstream_rejected"
 		// Only allow known error labels through. Upstreams may echo credentials.
 		for _, label := range []string{"apikey invalid", "apikey missing", "仅VIP可用", "too frequent", "version conflict", "content safety rejected", "movement not found", "user confirmation required", "template limit exceeded", "sets invalid", "movements invalid"} {
 			if bytes.Contains(raw, []byte(label)) {
@@ -202,6 +226,7 @@ func (s *service) fetch(req *http.Request, endpoint string) (any, time.Duration,
 	}
 	for _, k := range []string{s.keys.Train, s.keys.Body, s.keys.Food, s.keys.Template, s.keys.Search} {
 		if k != "" && bytes.Contains(raw, []byte(k)) {
+			failure = "unsafe_response"
 			return nil, 0, errors.New("unsafe upstream response")
 		}
 	}

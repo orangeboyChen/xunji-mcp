@@ -112,6 +112,32 @@ For new, simple weighted templates, send a stable `client_id` and `movements` wi
 
 `xunji_list_movements` returns the complete official public **names-only** table in one call, with no arguments. On startup the server fetches the [Foveluy/Xunji-movements README](https://github.com/Foveluy/Xunji-movements), locates the table by its two column labels, checks consecutive numbering and uniqueness, and checks the declared total when present, and atomically writes the name column to `DATA_DIR/official-movement-names.txt`. Deployment therefore needs access to `raw.githubusercontent.com` and a writable data directory when training or templates are enabled. For each official movement in a training record or simple weighted template, select its exact Chinese name from this list and pass it unchanged as `name`. If there is no clear match, ask before writing instead of inventing a name. Neither of these writes needs a movement key. Xunji's training and official plan read APIs also omit native movement keys.
 
+### Change progression on an existing native template
+
+Sync the template first and use the original native movement key as the property
+name in the template-level `rules` object. Edit only the intended entry and
+send the current `template_id`, `base_version` and unchanged native `movement`
+alongside the rules. For example, an existing movement with key `benchpress`:
+
+```json
+{
+  "rules": {
+    "benchpress": {
+      "startReps": 6,
+      "repsIncrement": 1,
+      "targetReps": 10,
+      "weightIncrement": 2.5,
+      "resetReps": 6
+    }
+  }
+}
+```
+
+This native rule uses camelCase, unlike the simplified `movements[].progression`
+parameters. The rule key refers to the existing movement; it does not require
+an MCP key lookup tool. If creating by name, sync the newly saved template for
+the resolved key before adding the native rule in a separately approved edit.
+
 Training, body, meal and custom food previews use upstream dry runs. Personal
 template previews validate the payload and sync current versions before staging. Meal template
 application is a local preview because the Skill specifies only the endpoint.
@@ -125,6 +151,14 @@ Previews expire after 15 minutes or a restart. Retry an uncertain result
 using the same preview ID to preserve the upstream request ID. Check the app
 before initiating a new write. Reads may be cached for 60 seconds. Requests
 may wait up to 45 seconds for Xunji quotas. Dates use China Standard Time.
+
+## Logs
+
+Logs are written to stderr. The default `LOG_LEVEL=info` reports startup,
+catalog initialization, successful previews and confirmations, and failures.
+Use `LOG_LEVEL=debug` for successful read calls and upstream HTTP timings.
+Logs record operation names, outcomes, durations and upstream HTTP status,
+not credentials, owner/preview IDs, query strings, or training/request bodies.
 
 ## CI and release
 

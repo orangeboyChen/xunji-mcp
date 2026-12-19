@@ -5,7 +5,7 @@ const templateNamePattern = "^[a-zA-Z0-9一-鿿 ]+$"
 const templatePreviewDescription = "Sync and preview a mutation in the single Agent folder. " +
 	"For simple templates, call xunji_list_movements without arguments and select each action from the returned official Chinese name table. Pass the chosen name unchanged; if no clear match, ask instead of guessing. For simple new weighted sets, send name, a stable client_id and movements. " +
 	"For native creation (bodyweight, timers, per-side settings, rest, notes or supersets), send template name, client_id and movement. For new official movements use the exact Chinese name from xunji_list_movements and omit key and label; Xunji fills them. Pass native fields unchanged. " +
-	"For edits, call xunji_get_templates first; send name, template_id, current base_version and movement, preserving unchanged native fields and rules. " +
+	"For edits, call xunji_get_templates first; send name, template_id, current base_version and movement, preserving unchanged native fields and rules. To change double progression, edit the top-level rules entry keyed by the existing movement key; preserve all other rules and sets. " +
 	"Send exactly one of movement or movements per upsert, never both. " +
 	"Maximum 14 templates in the folder, 15 actions per template and 20 sets or rounds per action. " +
 	"Do not truncate or delete another template to make room without approval. " +
@@ -76,7 +76,7 @@ func templatePreviewSchema() object {
 	upsert := schema(object{
 		"name": name, "client_id": client, "template_id": id, "base_version": version,
 		"movement": nativeMoves, "movements": simpleMoves,
-		"rules": object{"type": "object", "description": "Native rules; preserve unless the user requested a change"},
+		"rules": object{"type": "object", "additionalProperties": true, "description": "App rules keyed by the existing native movement key from xunji_get_templates, not the display name. For double progression use startReps, repsIncrement, targetReps, weightIncrement, resetReps. Leave unrelated rules and movement fields unchanged."},
 		"color": object{"type": "string", "description": "Optional template color"},
 	}, "name")
 	upsert["description"] = "New simple: client_id and movements. New native: client_id and movement. Edit: template_id, base_version and movement. Exactly one movement representation."
