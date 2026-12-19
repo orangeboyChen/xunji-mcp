@@ -89,6 +89,15 @@ func TestTemplateEditOnlyAllowsNameForAddedMovement(t *testing.T) {
 	}
 }
 
+func TestCustomRegistryRejectsInvalidConfiguration(t *testing.T) {
+	if registry, err := OpenCustomRegistry(t.Context(), "not a PostgreSQL DSN", ""); registry != nil || err == nil || !strings.Contains(err.Error(), "NAMESPACE") {
+		t.Fatalf("expected stable namespace validation")
+	}
+	if registry, err := OpenCustomRegistry(t.Context(), "postgres://%", "fixture"); registry != nil || err == nil || !strings.Contains(err.Error(), "configuration") {
+		t.Fatalf("expected a redacted PostgreSQL configuration error")
+	}
+}
+
 func TestSharedPostgresCustomMovementRegistry(t *testing.T) {
 	dsn := os.Getenv("XUNJI_TEST_POSTGRES_URL")
 	if dsn == "" {
@@ -124,6 +133,16 @@ func TestSharedPostgresCustomMovementRegistry(t *testing.T) {
 	a, b := <-found, <-found
 	if a.err != nil || b.err != nil || !strings.HasPrefix(a.keys["test raise"], "mcp-custom-") || a.keys["test raise"] != b.keys["test raise"] {
 		t.Fatalf("replicas did not share a stable identity: %v %v", a, b)
+	}
+
+	other, err := OpenCustomRegistry(ctx, dsn, ns+"-different-account")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	separate, err := other.resolve(ctx, map[string]string{"test raise": ""})
+	if err != nil || separate["test raise"] == "" || separate["test raise"] == a.keys["test raise"] {
+		t.Fatalf("account namespaces must not share identifiers: %v %v", separate, err)
 	}
 
 	s := newService(Keys{Template: "synthetic"})
