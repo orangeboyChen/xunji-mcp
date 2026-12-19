@@ -30,16 +30,23 @@ type Config struct {
 	AccountBinding                        string
 }
 
+func (c Config) Enabled() bool {
+	return c.Issuer != "" || c.ClientID != "" || c.ClientSecret != "" || c.Email != ""
+}
+
 func (c Config) Validate(origin string) error {
+	if !c.Enabled() {
+		return nil
+	}
 	email, err := mail.ParseAddress(c.Email)
 	if err != nil || email.Address != c.Email || c.ClientID == "" || c.ClientSecret == "" {
-		return errors.New("set MCP_DEX_CLIENT_ID, MCP_DEX_CLIENT_SECRET and one exact MCP_ALLOWED_EMAIL")
+		return errors.New("set OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET and one exact OAUTH_ALLOWED_EMAIL")
 	}
 	for _, raw := range []string{c.Issuer, origin} {
 		u, err := url.Parse(raw)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") ||
 			(raw == origin && u.EscapedPath() != "" && u.EscapedPath() != "/") {
-			return errors.New("MCP requires an HTTPS MCP_DEX_ISSUER and an HTTPS origin in MCP_PUBLIC_ORIGIN")
+			return errors.New("MCP requires an HTTPS OAUTH_ISSUER and an HTTPS origin in MCP_PUBLIC_ORIGIN")
 		}
 	}
 	return nil
@@ -47,14 +54,15 @@ func (c Config) Validate(origin string) error {
 
 type server struct {
 	origin, issuer, email, binding string
-	dex                            oauth2.Config
+	upstream                       oauth2.Config
+	providers                      providerCache
 	client                         *http.Client
 	db                             *bolt.DB
 }
 
 func (c Config) newServer(origin string, db *bolt.DB) *server {
 	origin = strings.TrimSuffix(origin, "/")
-	issuer := strings.TrimSuffix(c.Issuer, "/")
+	issuer := c.Issuer
 	return &server{
 		origin: origin, issuer: issuer, email: c.Email, db: db,
 		binding: digest(strings.Join([]string{origin, issuer, c.ClientID, c.ClientSecret, c.Email, c.AccountBinding}, "\x00")),
@@ -62,15 +70,18 @@ func (c Config) newServer(origin string, db *bolt.DB) *server {
 			Transport: c.Transport, Timeout: 8 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		dex: oauth2.Config{
+		upstream: oauth2.Config{
 			ClientID: c.ClientID, ClientSecret: c.ClientSecret, RedirectURL: origin + callbackPath,
-			Scopes:   []string{"openid", "email"},
-			Endpoint: oauth2.Endpoint{AuthURL: issuer + "/auth", TokenURL: issuer + "/token", AuthStyle: oauth2.AuthStyleInHeader},
+			Scopes: []string{"openid", "email"},
 		},
 	}
 }
 
 func (c Config) Mount(mux *http.ServeMux, origin string, db *bolt.DB, handler http.Handler) {
+	if !c.Enabled() {
+		mux.Handle("/mcp", private(handler.ServeHTTP))
+		return
+	}
 	s := c.newServer(origin, db)
 	resource := auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
 		Resource: s.origin + "/mcp", AuthorizationServers: []string{s.origin}, BearerMethodsSupported: []string{"header"},

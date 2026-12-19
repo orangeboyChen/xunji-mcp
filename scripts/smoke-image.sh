@@ -2,9 +2,9 @@
 set -euo pipefail
 origin=https://xunji.example.com
 id=$(docker run -d -p 127.0.0.1::8080 \
-  -e MCP_PUBLIC_ORIGIN="$origin" -e MCP_DEX_ISSUER=https://dex.example.com \
-  -e MCP_DEX_CLIENT_ID=xunji-test -e MCP_DEX_CLIENT_SECRET=fixture \
-  -e MCP_ALLOWED_EMAIL=owner@example.com -e XUNJI_BODY_KEY=fixture-body "$1")
+  -e MCP_PUBLIC_ORIGIN="$origin" -e OAUTH_ISSUER=https://id.example.com \
+  -e OAUTH_CLIENT_ID=xunji-test -e OAUTH_CLIENT_SECRET=fixture \
+  -e OAUTH_ALLOWED_EMAIL=owner@example.com -e XUNJI_BODY_KEY=fixture-body "$1")
 trap 'docker rm -f "$id" >/dev/null' EXIT
 base=http://$(docker port "$id" 8080/tcp)
 curl -fsS --retry 10 --retry-delay 1 --retry-all-errors "$base/healthz"
