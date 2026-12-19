@@ -61,6 +61,9 @@ func (s *service) stage(ctx context.Context, owner, endpoint string, p object) (
 		if err := validateTemplates(p, obj(current)); err != nil {
 			return nil, err
 		}
+		if err := resolveNewTemplateMovements(p, obj(current)); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, errors.New("unsupported write")
 	}

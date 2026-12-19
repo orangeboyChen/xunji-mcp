@@ -103,6 +103,8 @@ movement without sets for native cardio. Body measurements use kg, percent
 or cm and the upstream spelling `weist` for waist. Template edits use the
 current versions and native movement format in the single Agent folder.
 
+For new, simple weighted templates, send a stable `client_id` and `movements` with standard Chinese names and `sets[].reps`. For native templates (timers, bodyweight, per-side details, notes or rest times), send `movement` instead. New native actions can use `key` and `label`, or an exact `name` as an MCP convenience: preview resolves it against the synced Agent templates and the documented examples for 死虫, 平板支撑 and 自重后弓步. The public movement catalog has names only and cannot resolve arbitrary native keys. Missing or ambiguous native mappings fail without writing; use a verified native key and label rather than guessing. Native edits require `template_id`, current `base_version`, and synced `movement`; keep unchanged fields and rules intact.
+
 Training, body, meal and custom food previews use upstream dry runs. Personal
 template changes sync current versions before local validation. Meal template
 application is a local preview because the Skill specifies only the endpoint.

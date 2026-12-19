@@ -100,9 +100,7 @@ func (s *service) register(server *mcp.Server) {
 	}
 	if s.keys.Template != "" {
 		read("get_templates", "Sync the current Agent folder, versions, limits and all personal training templates.", empty, syncTpl)
-		version := schema(object{"template_id": str("ID from sync"), "base_version": integer}, "template_id", "base_version")
-		upsert := object{"type": "object", "required": []string{"name"}, "properties": object{"name": str("Template name"), "client_id": str("Stable ID for creation"), "template_id": str("ID from sync"), "base_version": integer, "movement": array(native), "movements": array(native), "rules": native}}
-		stage("templates", "Sync and preview one Agent folder mutation. New templates need client_id. Edits require current template_id, base_version and native movement preserving rules. Use movements only for simple new weighted sets with name and reps. Show all deletions and progression changes.", schema(object{"upserts": object{"type": "array", "items": upsert}, "deletes": object{"type": "array", "items": version}, "folder_update": schema(object{"name": str("New folder name"), "base_version": integer}, "name", "base_version")}), mutate)
+		stage("templates", templatePreviewDescription, templatePreviewSchema(), mutate)
 	}
 	if s.keys.Train != "" || s.keys.Food != "" || s.keys.Template != "" || s.keys.Body != "" {
 		add("confirm", "Commit exactly one preview only after the user explicitly approves its displayed changes. Use the same preview ID for retries.", schema(object{"preview_id": str("Pending preview ID"), "confirmed": object{"type": "boolean", "const": true}}, "preview_id", "confirmed"), s.confirm)

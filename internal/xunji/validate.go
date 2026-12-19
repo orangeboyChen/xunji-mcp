@@ -2,6 +2,7 @@ package xunji
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -9,7 +10,7 @@ import (
 )
 
 var errDate = errors.New("invalid or out-of-range date")
-var namePattern = regexp.MustCompile("^[a-zA-Z0-9一-鿿 ]+$")
+var namePattern = regexp.MustCompile(templateNamePattern)
 
 func validDate(v any) bool { _, err := time.Parse(time.DateOnly, text(v)); return err == nil }
 func (s *service) within(v any, monthsBefore, monthsAfter int) bool {
@@ -130,14 +131,24 @@ func validateTemplates(p, current object) error {
 	seen := map[string]bool{}
 	for i, raw := range append(append([]any{}, del...), up...) {
 		item := obj(raw)
+		field := fmt.Sprintf("upserts[%d]", i-len(del))
+		if i < len(del) {
+			field = fmt.Sprintf("deletes[%d]", i)
+		}
 		id, client := text(item["template_id"]), text(item["client_id"])
 		if id != "" {
-			if client != "" || versions[id] == nil || num(versions[id]) != num(item["base_version"]) {
-				return errors.New("template version conflict, sync again")
+			if client != "" {
+				return fmt.Errorf("%s.client_id: omit for edits or deletes", field)
+			}
+			if item["base_version"] == nil || versions[id] == nil || num(versions[id]) != num(item["base_version"]) {
+				return fmt.Errorf("%s.base_version: template version conflict; sync again", field)
 			}
 		} else {
-			if i < len(del) || client == "" || item["base_version"] != nil {
-				return errors.New("new templates require a stable client_id")
+			if i < len(del) {
+				return fmt.Errorf("%s.template_id: required for deletes", field)
+			}
+			if client == "" || item["base_version"] != nil {
+				return fmt.Errorf("%s: new templates require a stable client_id and no base_version", field)
 			}
 			id = "create:" + client
 			count++
@@ -151,14 +162,23 @@ func validateTemplates(p, current object) error {
 			continue
 		}
 		moves, simple := item["movement"], item["movements"]
-		if !validName(item["name"]) || (moves == nil) == (simple == nil) || client == "" && simple != nil {
-			return errors.New("check name and provide one movement representation, native for edits")
+		switch {
+		case !validName(item["name"]):
+			return fmt.Errorf("%s.name: use a nonblank name with Chinese characters, English letters, digits or ordinary spaces only", field)
+		case moves == nil && simple == nil:
+			return fmt.Errorf("%s: provide movement for native data or movements for simple new weighted sets", field)
+		case moves != nil && simple != nil:
+			return fmt.Errorf("%s: provide exactly one of movement or movements", field)
+		case client == "" && simple != nil:
+			return fmt.Errorf("%s.movements: edits require native movement from xunji_get_templates", field)
 		}
+		field += ".movement"
 		if simple != nil {
 			moves = simple
+			field += "s"
 		}
 		if err := checkMoves(moves, false); err != nil {
-			return err
+			return fmt.Errorf("%s: %w", field, err)
 		}
 	}
 	if count > 14 {
