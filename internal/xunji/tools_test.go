@@ -52,7 +52,7 @@ func TestOptionalKeys(t *testing.T) {
 		{Keys{Food: "meals-only"}, "get_meals list_meal_templates preview_meals preview_custom_food preview_apply_meal_template confirm"},
 		{Keys{Train: "train-only"}, "get_training list_plans get_plan preview_training find_movement confirm"},
 		{Keys{Body: "body-only"}, "get_body preview_body confirm"},
-		{Keys{Template: "template-only"}, "get_templates preview_templates find_movement confirm"},
+		{Keys{Template: "template-only"}, "get_templates preview_templates find_movement find_native_movement confirm"},
 	} {
 		s := newService(tc.keys)
 		c := client(t, s)
@@ -130,7 +130,7 @@ func TestAllOperations(t *testing.T) {
 	})
 	c := client(t, s)
 	listed, err := c.ListTools(t.Context(), nil)
-	if err != nil || len(listed.Tools) != 16 {
+	if err != nil || len(listed.Tools) != 17 {
 		t.Fatalf("list: %v %d", err, len(listed.Tools))
 	}
 	for i := 0; i < 2; i++ {

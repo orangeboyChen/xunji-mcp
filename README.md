@@ -103,7 +103,19 @@ movement without sets for native cardio. Body measurements use kg, percent
 or cm and the upstream spelling `weist` for waist. Template edits use the
 current versions and native movement format in the single Agent folder.
 
-For new, simple weighted templates, send a stable `client_id` and `movements` with standard Chinese names and `sets[].reps`. For native templates (timers, bodyweight, per-side details, notes or rest times), send `movement` instead. New native actions can use `key` and `label`, or an exact `name` as an MCP convenience: preview resolves it against the synced Agent templates and the documented examples for 死虫, 平板支撑 and 自重后弓步. The public movement catalog has names only and cannot resolve arbitrary native keys. Missing or ambiguous native mappings fail without writing; use a verified native key and label rather than guessing. Native edits require `template_id`, current `base_version`, and synced `movement`; keep unchanged fields and rules intact.
+For new, simple weighted templates, send a stable `client_id` and `movements` with standard Chinese names and `sets[].reps`. For native templates (timers, bodyweight, per-side details, notes or rest times), send `movement` instead. New native actions can use `key` and `label`, or an exact `name` that `xunji_find_native_movement` can resolve. Native edits require `template_id`, current `base_version`, and synced `movement`; keep unchanged fields and rules intact.
+
+### Look up native movement keys
+
+`xunji_find_movement` searches the official public **names-only** table. Xunji's training and official plan read APIs also omit native movement keys. Use `xunji_find_native_movement` for exact `key`/`label` pairs, e.g. `{"names":["杠铃卧推","平板支撑"]}`. It reports per-name matches and sources without writing or calling Xunji by default. Set `include_agent_templates:true` to also read the current Agent folder; no other templates are read.
+
+The default lookup includes the five concrete pairs in the Agent Template Skill: 死虫、平板支撑、自重后弓步、杠铃卧推、引体向上. For additional names independent of the Agent folder, mount a read-only JSON file and set `XUNJI_NATIVE_MOVEMENT_CATALOG_FILE` to its in-container path. The file is loaded at startup and accepts only an array of verified native pairs (no tokens, notes or training data). Example:
+
+```json
+[{"key":"benchpress","label":"杠铃卧推"}]
+```
+
+Use explicit pairs from trusted native Xunji data, such as the `movement` entries of a v2 sync or normalized `applied[].data` after a user-approved template write. Import only the key and label, not the whole response. A local catalog is not an official export or a complete vendor catalog. If sources disagree or lack a key, the lookup reports `ambiguous` or `not_found`; it does not invent keys or silently fall back to a lossy simplified template. A template preview uses the same sources and still syncs the Agent folder to check versions and limits. The existing explicit confirmation requirement is unchanged.
 
 Training, body, meal and custom food previews use upstream dry runs. Personal
 template changes sync current versions before local validation. Meal template

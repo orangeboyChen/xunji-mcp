@@ -4,7 +4,7 @@ const templateNamePattern = "^[a-zA-Z0-9一-鿿 ]+$"
 
 const templatePreviewDescription = "Sync and preview a mutation in the single Agent folder. " +
 	"For simple new weighted sets, send name, a stable client_id and movements. " +
-	"For native creation (bodyweight, timers, per-side settings, rest, notes or supersets), send name, client_id and movement. For a new native action, use native key and label or an exact name from synced templates or these known examples: 死虫, 平板支撑, 自重后弓步. The public name catalog cannot supply native keys. " +
+	"For native creation (bodyweight, timers, per-side settings, rest, notes or supersets), send name, client_id and movement. For a new native action, use native key and label or an exact name returned by xunji_find_native_movement. The public name catalog cannot supply native keys. " +
 	"For edits, call xunji_get_templates first; send name, template_id, current base_version and movement, preserving unchanged native fields and rules. " +
 	"Send exactly one of movement or movements per upsert, never both. " +
 	"Maximum 14 templates in the folder, 15 actions per template and 20 sets or rounds per action. " +
@@ -57,7 +57,7 @@ func templatePreviewSchema() object {
 				out["required"] = required
 			}
 			if create {
-				properties["name"] = str("Exact name from a synced Agent template or a documented native example; the MCP resolves it to key and label")
+				properties["name"] = str("Exact label from xunji_find_native_movement; the MCP resolves it to key and label")
 				out["anyOf"] = []object{
 					{"required": []string{"key", "label"}},
 					{"required": []string{"name"}, "not": object{"anyOf": requiredFields("key", "label", "moves")}},

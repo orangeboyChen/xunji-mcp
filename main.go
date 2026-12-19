@@ -19,13 +19,14 @@ import (
 
 type config struct {
 	origin, dir, addr string
+	nativeCatalogFile string
 	oauth             mcpoauth.Config
 	keys              xunji.Keys
 }
 
 func fromEnv() config {
 	env := func(name string) string { return strings.TrimSpace(os.Getenv(name)) }
-	cfg := config{origin: env("MCP_PUBLIC_ORIGIN"), dir: env("DATA_DIR"), addr: env("LISTEN_ADDR"),
+	cfg := config{origin: env("MCP_PUBLIC_ORIGIN"), dir: env("DATA_DIR"), addr: env("LISTEN_ADDR"), nativeCatalogFile: env("XUNJI_NATIVE_MOVEMENT_CATALOG_FILE"),
 		oauth: mcpoauth.FromEnv(env),
 		keys:  xunji.Keys{Train: env("XUNJI_TRAIN_KEY"), Food: env("XUNJI_FOOD_KEY"), Search: env("XUNJI_FOOD_SEARCH_KEY"), Body: env("XUNJI_BODY_KEY"), Template: env("XUNJI_TEMPLATE_KEY")}}
 	if cfg.dir == "" {
@@ -41,10 +42,15 @@ func (c config) open() (http.Handler, func() error, error) {
 	if err := c.oauth.Validate(c.origin); err != nil {
 		return nil, nil, err
 	}
+	catalog, err := xunji.LoadNativeCatalog(c.nativeCatalogFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	mcp := xunji.Handler(c.keys, catalog)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
 	if !c.oauth.Enabled() {
-		c.oauth.Mount(mux, c.origin, nil, xunji.Handler(c.keys))
+		c.oauth.Mount(mux, c.origin, nil, mcp)
 		return mux, func() error { return nil }, nil
 	}
 	if err := os.MkdirAll(c.dir, 0700); err != nil {
@@ -55,7 +61,7 @@ func (c config) open() (http.Handler, func() error, error) {
 		return nil, nil, err
 	}
 	c.oauth.AccountBinding = strings.Join([]string{c.keys.Train, c.keys.Food, c.keys.Search, c.keys.Body, c.keys.Template}, "\x00")
-	c.oauth.Mount(mux, c.origin, db, xunji.Handler(c.keys))
+	c.oauth.Mount(mux, c.origin, db, mcp)
 	return mux, db.Close, nil
 }
 
