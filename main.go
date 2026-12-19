@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -20,6 +21,7 @@ import (
 type config struct {
 	origin, dir, addr string
 	nativeCatalogFile string
+	movementNames     []string
 	oauth             mcpoauth.Config
 	keys              xunji.Keys
 }
@@ -46,7 +48,7 @@ func (c config) open() (http.Handler, func() error, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	mcp := xunji.Handler(c.keys, catalog)
+	mcp := xunji.Handler(c.keys, catalog, c.movementNames)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
 	if !c.oauth.Enabled() {
@@ -66,6 +68,23 @@ func (c config) open() (http.Handler, func() error, error) {
 }
 
 func serve(ctx context.Context, c config) error {
+	return serveWithMovementCatalog(ctx, c, xunji.RefreshMovementCatalog)
+}
+
+func serveWithMovementCatalog(ctx context.Context, c config, refresh func(context.Context, string) ([]string, error)) error {
+	if ctx.Err() != nil {
+		return nil
+	}
+	if c.keys.Train != "" || c.keys.Template != "" {
+		names, err := refresh(ctx, c.dir)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("initialize official movement list: %w", err)
+		}
+		c.movementNames = names
+	}
 	h, closeDB, err := c.open()
 	if err != nil {
 		return err
