@@ -9,9 +9,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func Handler(keys Keys, catalog []NativeMovement, movementNames []string) http.Handler {
+func Handler(keys Keys, movementNames []string) http.Handler {
 	s := newService(keys)
-	s.nativeCatalog = slices.Clone(catalog)
 	s.movementNames = slices.Clone(movementNames)
 	return s.handler()
 }

@@ -45,7 +45,6 @@ type entry struct {
 
 type service struct {
 	keys          Keys
-	nativeCatalog []NativeMovement
 	movementNames []string
 	client        *http.Client
 	now           func() time.Time

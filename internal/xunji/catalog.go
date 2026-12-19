@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -117,6 +118,11 @@ func parseMovementCatalog(readme string) ([]string, error) {
 		return names, nil
 	}
 	return nil, errors.New("official movement table header not found")
+}
+
+func validCatalogField(s string) bool {
+	return s != "" && s == strings.TrimSpace(s) && utf8.RuneCountInString(s) <= 256 &&
+		!strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) })
 }
 
 func twoMovementColumns(line string) []string {
