@@ -114,6 +114,73 @@ func validName(v any) bool {
 	return strings.TrimSpace(text(v)) != "" && namePattern.MatchString(text(v))
 }
 
+func validateTemplateInputs(p object) error {
+	for i, raw := range arr(p["upserts"]) {
+		item := obj(raw)
+		field := fmt.Sprintf("upserts[%d]", i)
+		create := text(item["template_id"]) == ""
+		if create && (text(item["client_id"]) == "" || item["base_version"] != nil) {
+			return fmt.Errorf("%s: new templates require a stable client_id and no base_version", field)
+		}
+		if !create && (text(item["client_id"]) != "" || item["base_version"] == nil) {
+			return fmt.Errorf("%s: edits require template_id and base_version, without client_id", field)
+		}
+		moves, simple := item["movement"], item["movements"]
+		switch {
+		case !validName(item["name"]):
+			return fmt.Errorf("%s.name: use a nonblank name with Chinese characters, English letters, digits or ordinary spaces only", field)
+		case moves == nil && simple == nil:
+			return fmt.Errorf("%s: provide movement for native data or movements for simple new weighted sets", field)
+		case moves != nil && simple != nil:
+			return fmt.Errorf("%s: provide exactly one of movement or movements", field)
+		case !create && simple != nil:
+			return fmt.Errorf("%s.movements: edits require native movement from xunji_get_templates", field)
+		}
+		field += ".movement"
+		if simple != nil {
+			moves = simple
+			field += "s"
+		}
+		if simple == nil {
+			if err := checkNativeIdentities(moves, field, create); err != nil {
+				return err
+			}
+		}
+		if err := checkMoves(moves, false); err != nil {
+			return fmt.Errorf("%s: %w", field, err)
+		}
+	}
+	return nil
+}
+
+func checkNativeIdentities(moves any, field string, create bool) error {
+	check := func(m object, path string, allowName bool) error {
+		key, label := text(m["key"]), text(m["label"])
+		if key != "" && label != "" {
+			return nil
+		}
+		if allowName && m["key"] == nil && m["label"] == nil && strings.TrimSpace(text(m["name"])) != "" {
+			return nil
+		}
+		return fmt.Errorf("%s: provide both key and label, or an exact name for a new individual action", path)
+	}
+	for i, item := range arr(moves) {
+		m := obj(item)
+		path := fmt.Sprintf("%s[%d]", field, i)
+		if err := check(m, path, create && m["moves"] == nil); err != nil {
+			return err
+		}
+		for j, round := range arr(m["moves"]) {
+			for k, child := range arr(round) {
+				if err := check(obj(child), fmt.Sprintf("%s.moves[%d][%d]", path, j, k), create); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func validateTemplates(p, current object) error {
 	versions := obj(current["template_versions"])
 	up, del := arr(p["upserts"]), arr(p["deletes"])
@@ -159,26 +226,6 @@ func validateTemplates(p, current object) error {
 		seen[id] = true
 		if i < len(del) {
 			count--
-			continue
-		}
-		moves, simple := item["movement"], item["movements"]
-		switch {
-		case !validName(item["name"]):
-			return fmt.Errorf("%s.name: use a nonblank name with Chinese characters, English letters, digits or ordinary spaces only", field)
-		case moves == nil && simple == nil:
-			return fmt.Errorf("%s: provide movement for native data or movements for simple new weighted sets", field)
-		case moves != nil && simple != nil:
-			return fmt.Errorf("%s: provide exactly one of movement or movements", field)
-		case client == "" && simple != nil:
-			return fmt.Errorf("%s.movements: edits require native movement from xunji_get_templates", field)
-		}
-		field += ".movement"
-		if simple != nil {
-			moves = simple
-			field += "s"
-		}
-		if err := checkMoves(moves, false); err != nil {
-			return fmt.Errorf("%s: %w", field, err)
 		}
 	}
 	if count > 14 {

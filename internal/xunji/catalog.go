@@ -50,5 +50,18 @@ func (s *service) movements(ctx context.Context, _ string, p object) (any, error
 			matches = append(matches, name)
 		}
 	}
-	return object{"names": matches}, nil
+	limit := num(p["limit"])
+	if limit < 1 || limit > 100 {
+		limit = 30
+	}
+	start := min(max(num(p["offset"]), 0), len(matches))
+	end := min(start+limit, len(matches))
+	out := object{
+		"names": matches[start:end], "total": len(matches), "offset": start,
+		"source": "https://github.com/Foveluy/Xunji-movements",
+	}
+	if end < len(matches) {
+		out["next_offset"] = end
+	}
+	return out, nil
 }

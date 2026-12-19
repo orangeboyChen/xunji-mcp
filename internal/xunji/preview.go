@@ -54,6 +54,9 @@ func (s *service) stage(ctx context.Context, owner, endpoint string, p object) (
 			}
 		}
 	case mutate:
+		if err := validateTemplateInputs(p); err != nil {
+			return nil, err
+		}
 		current, err := s.call(ctx, syncTpl, object{})
 		if err != nil {
 			return nil, err

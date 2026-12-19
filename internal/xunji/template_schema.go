@@ -3,7 +3,7 @@ package xunji
 const templateNamePattern = "^[a-zA-Z0-9一-鿿 ]+$"
 
 const templatePreviewDescription = "Sync and preview a mutation in the single Agent folder. " +
-	"For simple new weighted sets, send name, a stable client_id and movements. " +
+	"Before choosing an official action name, call xunji_find_movement; it searches or pages the official Chinese name table. For simple new weighted sets, send name, a stable client_id and movements. " +
 	"For native creation (bodyweight, timers, per-side settings, rest, notes or supersets), send name, client_id and movement. For a new native action, use native key and label or an exact name returned by xunji_find_native_movement. The public name catalog cannot supply native keys. " +
 	"For edits, call xunji_get_templates first; send name, template_id, current base_version and movement, preserving unchanged native fields and rules. " +
 	"Send exactly one of movement or movements per upsert, never both. " +
@@ -36,7 +36,7 @@ func templatePreviewSchema() object {
 	simpleMoves["description"] = "Simple new weighted sets only. Use movement instead to preserve rest, comments, timer, bodyweight or per-side settings."
 
 	// Keep native objects open: edits must round-trip fields that the App may add.
-	nativeSet := object{"type": "object", "description": "App-native set; preserve fields returned by the App", "properties": object{
+	nativeSet := object{"type": "object", "additionalProperties": true, "description": "App-native set; preserve fields returned by the App", "properties": object{
 		"reps":          object{"description": "Target reps as a numeric string; document per-side reps in comment"},
 		"weight":        object{"description": "Numeric string: load, or added weight for plus_weight; use \"0\" for pure bodyweight"},
 		"left_weight":   object{"description": "Left load as a numeric string when singleSide is true"},
@@ -48,63 +48,42 @@ func templatePreviewSchema() object {
 		"done":          object{"description": "Completion boolean; use false for a new set"},
 		"comment":       object{"description": "Set note"},
 	}}
-	nativeMoves := func(create bool) object {
-		identity := func(properties object, required ...string) object {
-			properties["key"] = str("Known native key; never guess")
-			properties["label"] = str("Native movement label")
-			out := object{"type": "object", "properties": properties}
-			if len(required) != 0 {
-				out["required"] = required
-			}
-			if create {
-				properties["name"] = str("Exact label from xunji_find_native_movement; the MCP resolves it to key and label")
-				out["anyOf"] = []object{
-					{"required": []string{"key", "label"}},
-					{"required": []string{"name"}, "not": object{"anyOf": requiredFields("key", "label", "moves")}},
-				}
-			} else {
-				out["required"] = append(required, "key", "label")
-			}
-			return out
-		}
-		child := identity(object{"sets": nativeSet}, "sets")
-		child["not"] = object{"required": []string{"moves"}}
-		nativeMove := identity(object{
-			"exetype":          str("Native type; plus_weight for bodyweight, record for timed work"),
-			"restTime":         object{"description": "Rest between ordinary sets, in seconds"},
-			"singleSide":       object{"description": "Boolean for separate left and right weights; reps are shared"},
-			"timerIsCountDown": object{"description": "Boolean: count down to clock_times"},
-			"sets":             boundedArray(nativeSet, 1, 20),
-			"moves":            boundedArray(boundedArray(child, 1, 15), 1, 20),
-		})
-		nativeMove["oneOf"] = []object{{"required": []string{"sets"}}, {"required": []string{"moves"}}}
-		out := boundedArray(nativeMove, 1, 15)
-		out["description"] = "App-native movements. For supersets use moves[round][child].sets as one object; omit outer sets. For edits preserve all unchanged fields and rules."
-		return out
+	// Declare both representations directly. Some clients flatten nested union
+	// branches before dispatch; the server validates the exclusive choice instead.
+	nativeIdentity := object{
+		"key":   str("App-native movement key"),
+		"label": str("App-native movement label"),
+		"name":  str("For creation only: exact label from xunji_find_native_movement, resolved by the MCP"),
 	}
-
+	childProps := object{"sets": nativeSet}
+	for k, v := range nativeIdentity {
+		childProps[k] = v
+	}
+	child := object{"type": "object", "additionalProperties": true, "properties": childProps, "required": []string{"sets"}}
+	moveProps := object{
+		"exetype":          str("Native type; plus_weight for bodyweight, record for timed work"),
+		"restTime":         object{"description": "Rest between ordinary sets, in seconds"},
+		"singleSide":       object{"description": "Boolean for separate left and right weights; reps are shared"},
+		"timerIsCountDown": object{"description": "Boolean: count down to clock_times"},
+		"sets":             boundedArray(nativeSet, 1, 20),
+		"moves":            boundedArray(boundedArray(child, 1, 15), 1, 20),
+	}
+	for k, v := range nativeIdentity {
+		moveProps[k] = v
+	}
+	nativeMoves := boundedArray(object{"type": "object", "additionalProperties": true, "properties": moveProps}, 1, 15)
+	nativeMoves["description"] = "App-native movements. Send key and label, or for new individual actions a resolvable name alone. For supersets use moves[round][child].sets as one object and omit outer sets. For edits preserve all unchanged fields and rules."
 	upsert := schema(object{
 		"name": name, "client_id": client, "template_id": id, "base_version": version,
-		"movement": object{"description": "Native movements; required for edits and advanced creation"}, "movements": simpleMoves,
+		"movement": nativeMoves, "movements": simpleMoves,
 		"rules": object{"type": "object", "description": "Native rules; preserve unless the user requested a change"},
 		"color": object{"type": "string", "description": "Optional template color"},
 	}, "name")
-	upsert["oneOf"] = []object{
-		{"title": "Create simple weighted template", "required": []string{"client_id", "movements"}, "not": object{"anyOf": requiredFields("template_id", "base_version", "movement")}},
-		{"title": "Create native template", "required": []string{"client_id", "movement"}, "properties": object{"movement": nativeMoves(true)}, "not": object{"anyOf": requiredFields("template_id", "base_version", "movements")}},
-		{"title": "Edit native template", "required": []string{"template_id", "base_version", "movement"}, "properties": object{"movement": nativeMoves(false)}, "not": object{"anyOf": requiredFields("client_id", "movements")}},
-	}
+	upsert["description"] = "New simple: client_id and movements. New native: client_id and movement. Edit: template_id, base_version and movement. Exactly one movement representation."
+
 	return schema(object{
 		"upserts":       boundedArray(upsert, 0, 14),
 		"deletes":       boundedArray(schema(object{"template_id": id, "base_version": version}, "template_id", "base_version"), 0, 14),
 		"folder_update": schema(object{"name": folderName, "base_version": version}, "name", "base_version"),
 	})
-}
-
-func requiredFields(names ...string) []object {
-	result := make([]object, 0, len(names))
-	for _, name := range names {
-		result = append(result, object{"required": []string{name}})
-	}
-	return result
 }

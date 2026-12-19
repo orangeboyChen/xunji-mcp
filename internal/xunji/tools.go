@@ -84,7 +84,7 @@ func (s *service) register(server *mcp.Server) {
 		stage("training", "Preview 1-4 same-day workouts. For edits first read full data and preserve localid, start/end (ms), notes, title and all sets. Use sets with weight and reps as strings, unit, done, optional rpe and items for supersets. For native cardio use a single cardio=true movement with recordPreset and metrics, omit sets.", schema(object{"trains": array(train)}, "trains"), putTrain)
 	}
 	if s.keys.Train != "" || s.keys.Template != "" {
-		add("find_movement", "Look up standard Chinese movement names. Ask if multiple matches are plausible.", schema(object{"keyword": str("Chinese name or substring")}, "keyword"), s.movements)
+		add("find_movement", "Search or page the official Xunji Chinese movement name table: https://github.com/Foveluy/Xunji-movements . Use its exact names for training and simple template creation. This table does not contain native keys. Ask if multiple matches are plausible.", schema(object{"keyword": str("Optional Chinese name or substring; omit to browse the table"), "offset": integer, "limit": object{"type": "integer", "minimum": 1, "maximum": 100, "description": "Page size (default 30)"}}), s.movements)
 	}
 	if s.keys.Search != "" {
 		read("search_food", "Search the official food catalog. Use foods with nutrients per 100 g, units and uniquekey.", schema(object{"keyword": str("Food name"), "limit": integer}, "keyword"), search)
