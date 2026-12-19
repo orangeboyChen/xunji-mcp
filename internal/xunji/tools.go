@@ -2,7 +2,6 @@ package xunji
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"time"
 
@@ -43,13 +42,14 @@ func (s *service) register(server *mcp.Server) {
 	add := func(name, description string, input object, fn func(context.Context, string, object) (any, error)) {
 		tool := &mcp.Tool{Name: "xunji_" + name, Description: description, InputSchema: input, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: name != "confirm"}}
 		mcp.AddTool(server, tool, func(ctx context.Context, req *mcp.CallToolRequest, p object) (*mcp.CallToolResult, any, error) {
-			if req.Extra == nil || req.Extra.TokenInfo == nil || req.Extra.TokenInfo.UserID == "" {
-				return nil, nil, errors.New("authorization required")
+			owner := "anonymous"
+			if req.Extra != nil && req.Extra.TokenInfo != nil {
+				owner = req.Extra.TokenInfo.UserID
 			}
 			if p == nil {
 				p = object{}
 			}
-			result, err := fn(ctx, req.Extra.TokenInfo.UserID, p)
+			result, err := fn(ctx, owner, p)
 			return nil, result, err
 		})
 	}

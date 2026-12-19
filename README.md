@@ -1,7 +1,7 @@
 # Xunji MCP
 
 Self-hosted Go server for one Xunji (训记) account. ChatGPT connects over
-Streamable HTTP with OAuth, Client ID Metadata Documents (CIMD) and Dex.
+Streamable HTTP with OAuth, Client ID Metadata Documents (CIMD) and an optional OpenID Connect provider.
 This is an unofficial integration. Some Xunji APIs require a VIP subscription.
 
 ## Choose capabilities
@@ -24,16 +24,28 @@ Training and personal templates share `find_movement`, which searches the
 after an anonymous download. Any write-capable key enables `confirm`.
 With all keys blank the authenticated endpoint exposes no tools.
 
-## Connect ChatGPT
+## Choose access mode
+
+**With all four `OAUTH_*` variables unset, anyone who can reach `/mcp`
+can use all enabled tools, including writes.** Keep anonymous mode on a trusted
+network. Use `LISTEN_ADDR=127.0.0.1:8080` for local access. No OAuth routes
+or grant database are created in this mode. A preview ID is then the only
+secret needed to confirm a pending change.
+
+Configure all four variables before publishing a public URL. Partial
+configuration stops startup. Replace any previous provider-specific names
+when upgrading. OAuth discovery failures never enable anonymous access.
+
+## Connect ChatGPT with OAuth
 
 1. Pick an HTTPS origin such as `https://xunji.example.com`. Register a
-   confidential Dex client with the exact redirect URI
-   `https://xunji.example.com/.auth/oidc/callback`. Enable a connector that
+   confidential OIDC client with the exact redirect URI
+   `https://xunji.example.com/.auth/oidc/callback`. Choose a provider such as Dex that
    provides a verified email.
 2. Set `MCP_PUBLIC_ORIGIN` to the public origin without a path,
-   `MCP_DEX_ISSUER` to the HTTPS Dex issuer (including its path if applicable),
-   `MCP_DEX_CLIENT_ID` and `MCP_DEX_CLIENT_SECRET` to the Dex credentials and
-   `MCP_ALLOWED_EMAIL` to the owner's exact verified address. All five are required.
+   `OAUTH_ISSUER` to the exact HTTPS OIDC issuer (including its path if applicable),
+   `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET` to the provider credentials and
+   `OAUTH_ALLOWED_EMAIL` to the owner's exact verified address. All five are required for OAuth.
 3. Build and run a single instance. Persist the writable data directory for
    UID 65532. The embedded bbolt store takes an exclusive file lock.
 
@@ -62,14 +74,24 @@ With all keys blank the authenticated endpoint exposes no tools.
    `client_id_metadata_document_supported: true` and a 401 Bearer challenge.
 5. Add `https://xunji.example.com/mcp` in ChatGPT. Choose OAuth and Client ID
    Metadata Document (CIMD), leaving scopes empty. Accept the consent page,
-   log in via Dex and verify the enabled tools. For example, ask ChatGPT to
+   log in through the provider and verify the enabled tools. For example, ask ChatGPT to
    list your current official training plans if training is enabled.
+
+### Provider requirements
+
+Use the exact issuer URL, including any tenant path and trailing slash.
+At login the service reads the issuer's `.well-known/openid-configuration`
+and caches discovery for one hour. The provider must support S256 PKCE,
+`client_secret_basic` or `client_secret_post`, and the `openid email` scopes.
+The service verifies ID token signature, issuer, audience, expiry and nonce.
+A verified owner email must be available in the ID token or in UserInfo
+with the same subject. Only HTTPS endpoints are accepted.
 
 ### Access and writes
 
-Only ChatGPT public clients and their matching redirect URIs are accepted.
+In OAuth mode, only ChatGPT public clients and their matching redirect URIs are accepted.
 The [Health Activity Relay](https://github.com/orangeboyChen/health-activity-relay)
-OAuth flow uses S256 PKCE on both legs, validates Dex userinfo and rotates
+OAuth flow uses S256 PKCE on both legs and rotates
 refresh tokens. Access tokens last up to one hour. Sessions last up to 30 days.
 Refresh token reuse revokes that session. Only credential digests are stored
 in `oauth.db`. To revoke all sessions, stop the service, remove that file and
@@ -89,8 +111,7 @@ current Xunji API before using this operation.
 
 Review the proposed changes in ChatGPT and explicitly approve before calling
 `xunji_confirm` with the returned `preview_id` and `confirmed: true`. Keep
-client-side write approvals enabled. The server checks the grant and the
-unchanged preview, but cannot independently verify a human's chat message.
+client-side write approvals enabled. The server checks the preview and, in OAuth mode, the grant, but cannot independently verify a human's chat message.
 Previews expire after 15 minutes or a restart. Retry an uncertain result
 using the same preview ID to preserve the upstream request ID. Check the app
 before initiating a new write. Reads may be cached for 60 seconds. Requests
@@ -101,7 +122,7 @@ may wait up to 45 seconds for Xunji quotas. Dates use China Standard Time.
 Pull requests and pushes to main run formatting, module checks, vet, race
 tests, a 90% overall statement coverage gate, release version tests and native
 Linux AMD64 and ARM64 container smoke tests. Tests use synthetic data and
-mock external services. No live Xunji keys or Dex credentials are needed.
+mock external services. No live Xunji keys or provider credentials are needed.
 
 ```sh
 go vet ./...
