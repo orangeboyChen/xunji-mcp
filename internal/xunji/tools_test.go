@@ -115,12 +115,6 @@ func TestAllOperations(t *testing.T) {
 	s.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
 		url := r.URL.String()
 		var p object
-		if url == catalogURL {
-			if r.Header.Get("Authorization") != "" || r.Method != "GET" {
-				t.Error("private catalog request")
-			}
-			return response("| 1 | 杠铃卧推 |\n| 2 | 自重深蹲 |"), nil
-		}
 		want := map[string]string{getTrain: all.Train, putTrain: all.Train, plans: all.Train, getBody: all.Body, putBody: all.Body, getFood: all.Food, putFood: all.Food, custom: all.Food, applyMeal: all.Food, listMeals: all.Food, search: all.Search, syncTpl: all.Template, mutate: all.Template}
 		if want[url] == "" || r.Header.Get("Authorization") != "Bearer "+want[url] || r.Method != "POST" || json.NewDecoder(r.Body).Decode(&p) != nil {
 			t.Errorf("invalid request %s", url)
@@ -135,7 +129,7 @@ func TestAllOperations(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		r := call(t, c, "list_movements", object{}, false)
-		if len(arr(r["names"])) != 2 {
+		if len(arr(r["names"])) != len(movementNames) {
 			t.Fatal(r)
 		}
 	}

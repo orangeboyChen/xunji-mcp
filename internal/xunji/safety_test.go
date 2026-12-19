@@ -55,11 +55,6 @@ func TestUpstreamFailuresAndQuotas(t *testing.T) {
 	if s.client.CheckRedirect(nil, nil) != http.ErrUseLastResponse {
 		t.Fatal("redirects allowed")
 	}
-	for _, bad := range []string{"", "changed format"} {
-		if _, err := fake(bad).movements(t.Context(), "user", object{}); err == nil {
-			t.Fatal("invalid catalog")
-		}
-	}
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/mcp", nil)
 	r.Header.Set("Origin", "https://browser.example")

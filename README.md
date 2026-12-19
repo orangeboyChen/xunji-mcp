@@ -19,9 +19,9 @@ process and reconnect ChatGPT after changing them.
 | `XUNJI_BODY_KEY` | `get_body`, `preview_body` |
 | `XUNJI_TEMPLATE_KEY` | `get_templates`, `preview_templates` |
 
-Training and personal templates share `list_movements`, which searches the
-[public movement list](https://github.com/Foveluy/Xunji-movements) locally
-after an anonymous download. Any write-capable key enables `confirm`.
+Training and personal templates share `list_movements`, which returns the
+embedded official Chinese movement name list without any network request.
+Any write-capable key enables `confirm`.
 With all keys blank the authenticated endpoint exposes no tools.
 
 ## Choose access mode
@@ -107,7 +107,7 @@ For new, simple weighted templates, send a stable `client_id` and `movements` wi
 
 ### Look up native movement keys
 
-`xunji_list_movements` returns the entire official public **names-only** table in one call, with no arguments. For each official movement in a training record or simple weighted template, select its exact Chinese name from this list and pass it unchanged as `name`. If there is no clear match, ask before writing instead of inventing a name. Neither of these writes needs a movement key. Xunji's training and official plan read APIs also omit native movement keys. Use `xunji_find_native_movement` for exact `key`/`label` pairs, e.g. `{"names":["杠铃卧推","平板支撑"]}`. It reports per-name matches and sources without writing or calling Xunji by default. Set `include_agent_templates:true` to also read the current Agent folder; no other templates are read.
+`xunji_list_movements` returns all 1,213 official public **names-only** entries in one call, with no arguments and no runtime GitHub dependency. The committed snapshot at `internal/xunji/data/official_movement_names.txt` contains the Chinese-name column in upstream order from [the Xunji README at revision `61064231da4bf9fcb37d2e23b29737271c0ab921`](https://github.com/Foveluy/Xunji-movements/blob/61064231da4bf9fcb37d2e23b29737271c0ab921/README.md#动作中文名1213-个). It is embedded in the compiled binary. Update the text snapshot, source revision, and catalog test together. For each official movement in a training record or simple weighted template, select its exact Chinese name from this list and pass it unchanged as `name`. If there is no clear match, ask before writing instead of inventing a name. Neither of these writes needs a movement key. Xunji's training and official plan read APIs also omit native movement keys. Use `xunji_find_native_movement` for exact `key`/`label` pairs, e.g. `{"names":["杠铃卧推","平板支撑"]}`. It reports per-name matches and sources without writing or calling Xunji by default. Set `include_agent_templates:true` to also read the current Agent folder; no other templates are read.
 
 The default lookup includes the five concrete pairs in the Agent Template Skill: 死虫、平板支撑、自重后弓步、杠铃卧推、引体向上. For additional names independent of the Agent folder, mount a read-only JSON file and set `XUNJI_NATIVE_MOVEMENT_CATALOG_FILE` to its in-container path. The file is loaded at startup and accepts only an array of verified native pairs (no tokens, notes or training data). Example:
 
