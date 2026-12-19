@@ -50,9 +50,9 @@ func TestOptionalKeys(t *testing.T) {
 		{Keys{}, ""},
 		{Keys{Search: "search-only"}, "search_food"},
 		{Keys{Food: "meals-only"}, "get_meals list_meal_templates preview_meals preview_custom_food preview_apply_meal_template confirm"},
-		{Keys{Train: "train-only"}, "get_training list_plans get_plan preview_training find_movement confirm"},
+		{Keys{Train: "train-only"}, "get_training list_plans get_plan preview_training list_movements confirm"},
 		{Keys{Body: "body-only"}, "get_body preview_body confirm"},
-		{Keys{Template: "template-only"}, "get_templates preview_templates find_movement find_native_movement confirm"},
+		{Keys{Template: "template-only"}, "get_templates preview_templates list_movements find_native_movement confirm"},
 	} {
 		s := newService(tc.keys)
 		c := client(t, s)
@@ -134,7 +134,7 @@ func TestAllOperations(t *testing.T) {
 		t.Fatalf("list: %v %d", err, len(listed.Tools))
 	}
 	for i := 0; i < 2; i++ {
-		r := call(t, c, "find_movement", object{}, false)
+		r := call(t, c, "list_movements", object{}, false)
 		if len(arr(r["names"])) != 2 {
 			t.Fatal(r)
 		}

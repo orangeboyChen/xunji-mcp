@@ -22,7 +22,7 @@ func TestOfficialMovementCatalogReturnsEveryName(t *testing.T) {
 		return response(fixture.String()), nil
 	})
 	c := client(t, s)
-	got := call(t, c, "find_movement", object{}, false)
+	got := call(t, c, "list_movements", object{}, false)
 	names := arr(got["names"])
 	if got["source"] != "https://github.com/Foveluy/Xunji-movements" || num(got["total"]) != catalogSize || len(names) != catalogSize ||
 		names[0] != "测试动作1" || names[catalogSize-1] != "测试动作1213" {

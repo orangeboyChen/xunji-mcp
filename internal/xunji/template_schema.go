@@ -3,7 +3,7 @@ package xunji
 const templateNamePattern = "^[a-zA-Z0-9一-鿿 ]+$"
 
 const templatePreviewDescription = "Sync and preview a mutation in the single Agent folder. " +
-	"For simple templates, call xunji_find_movement without arguments and select each action from the returned official Chinese name table. Pass the chosen name unchanged; if no clear match, ask instead of guessing. For simple new weighted sets, send name, a stable client_id and movements. " +
+	"For simple templates, call xunji_list_movements without arguments and select each action from the returned official Chinese name table. Pass the chosen name unchanged; if no clear match, ask instead of guessing. For simple new weighted sets, send name, a stable client_id and movements. " +
 	"For native creation (bodyweight, timers, per-side settings, rest, notes or supersets), send name, client_id and movement. For a new native action, use native key and label or an exact name returned by xunji_find_native_movement. The public name catalog cannot supply native keys. " +
 	"For edits, call xunji_get_templates first; send name, template_id, current base_version and movement, preserving unchanged native fields and rules. " +
 	"Send exactly one of movement or movements per upsert, never both. " +
@@ -30,7 +30,7 @@ func templatePreviewSchema() object {
 		"weight_increment": number, "reset_reps": number,
 	})
 	simpleMoves := boundedArray(schema(object{
-		"name": str("Exact Chinese name selected from the list returned by xunji_find_movement"),
+		"name": str("Exact Chinese name selected from the list returned by xunji_list_movements"),
 		"sets": boundedArray(simpleSet, 1, 20), "progression": progression,
 	}, "name", "sets"), 1, 15)
 	simpleMoves["description"] = "Simple new weighted sets only. Use movement instead to preserve rest, comments, timer, bodyweight or per-side settings."
