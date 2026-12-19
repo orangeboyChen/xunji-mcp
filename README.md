@@ -1,0 +1,117 @@
+# Xunji MCP
+
+Self-hosted Go server for one Xunji (训记) account. ChatGPT connects over
+Streamable HTTP with OAuth, Client ID Metadata Documents (CIMD) and Dex.
+This is an unofficial integration. Some Xunji APIs require a VIP subscription.
+
+## Choose capabilities
+
+Copy `.env.example` to a private `.env` file, restrict its permissions and fill
+only the keys you need from the Xunji app. A missing or blank key removes its
+tools from discovery and invocation. Keys stay on the server. Restart the
+process and reconnect ChatGPT after changing them.
+
+| Environment variable | Enabled tools (all prefixed with `xunji_`) |
+| --- | --- |
+| `XUNJI_TRAIN_KEY` | `get_training`, `list_plans`, `get_plan`, `preview_training` |
+| `XUNJI_FOOD_KEY` | `get_meals`, `preview_meals`, `preview_custom_food`, `list_meal_templates`, `preview_apply_meal_template` |
+| `XUNJI_FOOD_SEARCH_KEY` | `search_food`, using the separate search credential in the food Skill |
+| `XUNJI_BODY_KEY` | `get_body`, `preview_body` |
+| `XUNJI_TEMPLATE_KEY` | `get_templates`, `preview_templates` |
+
+Training and personal templates share `find_movement`, which searches the
+[public movement list](https://github.com/Foveluy/Xunji-movements) locally
+after an anonymous download. Any write-capable key enables `confirm`.
+With all keys blank the authenticated endpoint exposes no tools.
+
+## Connect ChatGPT
+
+1. Pick an HTTPS origin such as `https://xunji.example.com`. Register a
+   confidential Dex client with the exact redirect URI
+   `https://xunji.example.com/.auth/oidc/callback`. Enable a connector that
+   provides a verified email.
+2. Set `MCP_PUBLIC_ORIGIN` to the public origin without a path,
+   `MCP_DEX_ISSUER` to the HTTPS Dex issuer (including its path if applicable),
+   `MCP_DEX_CLIENT_ID` and `MCP_DEX_CLIENT_SECRET` to the Dex credentials and
+   `MCP_ALLOWED_EMAIL` to the owner's exact verified address. All five are required.
+3. Build and run a single instance. Persist the writable data directory for
+   UID 65532. The embedded bbolt store takes an exclusive file lock.
+
+   ```sh
+   docker build -t xunji-mcp:local .
+   docker run -d --name xunji-mcp --restart unless-stopped \
+     --env-file .env -v xunji-data:/data -p 127.0.0.1:8080:8080 xunji-mcp:local
+   ```
+
+   Alternatively, export the variables and run `go run .` with Go 1.25+.
+   `LISTEN_ADDR` defaults to `:8080`. `DATA_DIR` defaults to `data` locally
+   and `/data` in the image. The binary does not load dotenv files.
+4. Reverse proxy the entire origin over HTTPS, preserving paths, query strings,
+   Authorization and Origin headers. Allow at least 90 seconds for upstream
+   responses. Disable logging of credentials, request bodies and OAuth query
+   parameters. No additional authentication proxy is required.
+
+   ```sh
+   curl -fsS https://xunji.example.com/healthz
+   curl -fsS https://xunji.example.com/.well-known/oauth-protected-resource/mcp
+   curl -fsS https://xunji.example.com/.well-known/oauth-authorization-server
+   curl -i -X POST https://xunji.example.com/mcp
+   ```
+
+   Expect a 200 health check, the public resource URL ending in `/mcp`,
+   `client_id_metadata_document_supported: true` and a 401 Bearer challenge.
+5. Add `https://xunji.example.com/mcp` in ChatGPT. Choose OAuth and Client ID
+   Metadata Document (CIMD), leaving scopes empty. Accept the consent page,
+   log in via Dex and verify the enabled tools. For example, ask ChatGPT to
+   list your current official training plans if training is enabled.
+
+### Access and writes
+
+Only ChatGPT public clients and their matching redirect URIs are accepted.
+The [Health Activity Relay](https://github.com/orangeboyChen/health-activity-relay)
+OAuth flow uses S256 PKCE on both legs, validates Dex userinfo and rotates
+refresh tokens. Access tokens last up to one hour. Sessions last up to 30 days.
+Refresh token reuse revokes that session. Only credential digests are stored
+in `oauth.db`. To revoke all sessions, stop the service, remove that file and
+restart. Protect the volume and environment as private data.
+
+Use a preview tool first. Training edits require full data with the original
+local ID, timestamps, notes and all movements and sets. Use a single cardio
+movement without sets for native cardio. Body measurements use kg, percent
+or cm and the upstream spelling `weist` for waist. Template edits use the
+current versions and native movement format in the single Agent folder.
+
+Training, body, meal and custom food previews use upstream dry runs. Personal
+template changes sync current versions before local validation. Meal template
+application is a local preview because the Skill specifies only the endpoint.
+Its `application` object needs the upstream fields. Verify these against the
+current Xunji API before using this operation.
+
+Review the proposed changes in ChatGPT and explicitly approve before calling
+`xunji_confirm` with the returned `preview_id` and `confirmed: true`. Keep
+client-side write approvals enabled. The server checks the grant and the
+unchanged preview, but cannot independently verify a human's chat message.
+Previews expire after 15 minutes or a restart. Retry an uncertain result
+using the same preview ID to preserve the upstream request ID. Check the app
+before initiating a new write. Reads may be cached for 60 seconds. Requests
+may wait up to 45 seconds for Xunji quotas. Dates use China Standard Time.
+
+## CI and release
+
+Pull requests and pushes to main run formatting, module checks, vet, race
+tests, a 90% overall statement coverage gate, release version tests and native
+Linux AMD64 and ARM64 container smoke tests. Tests use synthetic data and
+mock external services. No live Xunji keys or Dex credentials are needed.
+
+```sh
+go vet ./...
+go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
+./scripts/check-coverage.sh coverage.out
+python3 -B -m unittest discover -s scripts
+```
+
+Run **Actions → Release → Run workflow** on main. Set an explicit version
+such as `v0.1.0` or select a major, minor or patch bump. The workflow repeats
+the checks, smoke-tests both native images, verifies the multi-platform
+manifest at `ghcr.io/orangeboychen/xunji-mcp:<version-without-v>` and creates
+a GitHub release with generated notes. Merging alone does not publish an image.

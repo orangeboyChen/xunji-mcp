@@ -1,0 +1,30 @@
+name: Source and integration checks
+on: workflow_call
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Check sources
+        run: |
+          unformatted=$(gofmt -l .)
+          if [[ -n "$unformatted" ]]; then
+            printf '%s\n' "$unformatted"
+            exit 1
+          fi
+          python3 -B -m unittest discover -s scripts -p "test_release_version.py"
+          go mod verify
+          go mod tidy -diff
+          go vet ./...
+      - name: Run unit and integration tests with the race detector
+        run: go test -race -covermode=atomic -coverpkg=./... -coverprofile=coverage.out ./...
+      - name: Enforce 90 percent coverage
+        run: ./scripts/check-coverage.sh coverage.out | tee -a "$GITHUB_STEP_SUMMARY"

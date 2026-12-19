@@ -1,0 +1,83 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/orangeboyChen/xunji-mcp/internal/mcpoauth"
+	"github.com/orangeboyChen/xunji-mcp/internal/xunji"
+	bolt "go.etcd.io/bbolt"
+)
+
+type config struct {
+	origin, dir, addr string
+	oauth             mcpoauth.Config
+	keys              xunji.Keys
+}
+
+func fromEnv() config {
+	env := func(name string) string { return strings.TrimSpace(os.Getenv(name)) }
+	cfg := config{origin: env("MCP_PUBLIC_ORIGIN"), dir: env("DATA_DIR"), addr: env("LISTEN_ADDR"),
+		oauth: mcpoauth.Config{Issuer: env("MCP_DEX_ISSUER"), ClientID: env("MCP_DEX_CLIENT_ID"), ClientSecret: env("MCP_DEX_CLIENT_SECRET"), Email: env("MCP_ALLOWED_EMAIL")},
+		keys:  xunji.Keys{Train: env("XUNJI_TRAIN_KEY"), Food: env("XUNJI_FOOD_KEY"), Search: env("XUNJI_FOOD_SEARCH_KEY"), Body: env("XUNJI_BODY_KEY"), Template: env("XUNJI_TEMPLATE_KEY")}}
+	if cfg.dir == "" {
+		cfg.dir = "data"
+	}
+	if cfg.addr == "" {
+		cfg.addr = ":8080"
+	}
+	return cfg
+}
+
+func (c config) open() (http.Handler, func() error, error) {
+	if err := c.oauth.Validate(c.origin); err != nil {
+		return nil, nil, err
+	}
+	if err := os.MkdirAll(c.dir, 0700); err != nil {
+		return nil, nil, err
+	}
+	db, err := bolt.Open(filepath.Join(c.dir, "oauth.db"), 0600, &bolt.Options{Timeout: time.Second})
+	if err != nil {
+		return nil, nil, err
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
+	c.oauth.AccountBinding = strings.Join([]string{c.keys.Train, c.keys.Food, c.keys.Search, c.keys.Body, c.keys.Template}, "\x00")
+	c.oauth.Mount(mux, c.origin, db, xunji.Handler(c.keys))
+	return mux, db.Close, nil
+}
+
+func serve(ctx context.Context, c config) error {
+	h, closeDB, err := c.open()
+	if err != nil {
+		return err
+	}
+	defer closeDB()
+	srv := &http.Server{Addr: c.addr, Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 90 * time.Second}
+	done := make(chan error, 1)
+	go func() { done <- srv.ListenAndServe() }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		stop, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		return srv.Shutdown(stop)
+	}
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := serve(ctx, fromEnv()); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
+}
