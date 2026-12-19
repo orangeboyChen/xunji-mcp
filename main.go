@@ -20,7 +20,6 @@ import (
 
 type config struct {
 	origin, dir, addr string
-	nativeCatalogFile string
 	movementNames     []string
 	oauth             mcpoauth.Config
 	keys              xunji.Keys
@@ -28,7 +27,7 @@ type config struct {
 
 func fromEnv() config {
 	env := func(name string) string { return strings.TrimSpace(os.Getenv(name)) }
-	cfg := config{origin: env("MCP_PUBLIC_ORIGIN"), dir: env("DATA_DIR"), addr: env("LISTEN_ADDR"), nativeCatalogFile: env("XUNJI_NATIVE_MOVEMENT_CATALOG_FILE"),
+	cfg := config{origin: env("MCP_PUBLIC_ORIGIN"), dir: env("DATA_DIR"), addr: env("LISTEN_ADDR"),
 		oauth: mcpoauth.FromEnv(env),
 		keys:  xunji.Keys{Train: env("XUNJI_TRAIN_KEY"), Food: env("XUNJI_FOOD_KEY"), Search: env("XUNJI_FOOD_SEARCH_KEY"), Body: env("XUNJI_BODY_KEY"), Template: env("XUNJI_TEMPLATE_KEY")}}
 	if cfg.dir == "" {
@@ -44,11 +43,7 @@ func (c config) open() (http.Handler, func() error, error) {
 	if err := c.oauth.Validate(c.origin); err != nil {
 		return nil, nil, err
 	}
-	catalog, err := xunji.LoadNativeCatalog(c.nativeCatalogFile)
-	if err != nil {
-		return nil, nil, err
-	}
-	mcp := xunji.Handler(c.keys, catalog, c.movementNames)
+	mcp := xunji.Handler(c.keys, c.movementNames)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
 	if !c.oauth.Enabled() {

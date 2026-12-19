@@ -4,7 +4,7 @@ const templateNamePattern = "^[a-zA-Z0-9一-鿿 ]+$"
 
 const templatePreviewDescription = "Sync and preview a mutation in the single Agent folder. " +
 	"For simple templates, call xunji_list_movements without arguments and select each action from the returned official Chinese name table. Pass the chosen name unchanged; if no clear match, ask instead of guessing. For simple new weighted sets, send name, a stable client_id and movements. " +
-	"For native creation (bodyweight, timers, per-side settings, rest, notes or supersets), send name, client_id and movement. For a new native action, use native key and label or an exact name returned by xunji_find_native_movement. The public name catalog cannot supply native keys. " +
+	"For native creation (bodyweight, timers, per-side settings, rest, notes or supersets), send template name, client_id and movement. For new official movements use the exact Chinese name from xunji_list_movements and omit key and label; Xunji fills them. Pass native fields unchanged. " +
 	"For edits, call xunji_get_templates first; send name, template_id, current base_version and movement, preserving unchanged native fields and rules. " +
 	"Send exactly one of movement or movements per upsert, never both. " +
 	"Maximum 14 templates in the folder, 15 actions per template and 20 sets or rounds per action. " +
@@ -53,7 +53,7 @@ func templatePreviewSchema() object {
 	nativeIdentity := object{
 		"key":   str("App-native movement key"),
 		"label": str("App-native movement label"),
-		"name":  str("For creation only: exact label from xunji_find_native_movement, resolved by the MCP"),
+		"name":  str("For a new official movement: exact Chinese name from xunji_list_movements. Xunji resolves it; omit key and label"),
 	}
 	childProps := object{"sets": nativeSet}
 	for k, v := range nativeIdentity {
@@ -72,7 +72,7 @@ func templatePreviewSchema() object {
 		moveProps[k] = v
 	}
 	nativeMoves := boundedArray(object{"type": "object", "additionalProperties": true, "properties": moveProps}, 1, 15)
-	nativeMoves["description"] = "App-native movements. Send key and label, or for new individual actions a resolvable name alone. For supersets use moves[round][child].sets as one object and omit outer sets. For edits preserve all unchanged fields and rules."
+	nativeMoves["description"] = "App-native movements. For new official movements send the exact Chinese name without key or label. Existing native records keep their original key and label. For supersets preserve the native container identity, use moves[round][child].sets as one object, and omit outer sets. For edits preserve all unchanged fields and rules."
 	upsert := schema(object{
 		"name": name, "client_id": client, "template_id": id, "base_version": version,
 		"movement": nativeMoves, "movements": simpleMoves,

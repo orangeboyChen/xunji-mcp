@@ -106,22 +106,14 @@ movement without sets for native cardio. Body measurements use kg, percent
 or cm and the upstream spelling `weist` for waist. Template edits use the
 current versions and native movement format in the single Agent folder.
 
-For new, simple weighted templates, send a stable `client_id` and `movements` with standard Chinese names and `sets[].reps`. For native templates (timers, bodyweight, per-side details, notes or rest times), send `movement` instead. New native actions can use `key` and `label`, or an exact `name` that `xunji_find_native_movement` can resolve. Native edits require `template_id`, current `base_version`, and synced `movement`; keep unchanged fields and rules intact.
+For new, simple weighted templates, send a stable `client_id` and `movements` with standard Chinese names and `sets[].reps`. For a new native template (timers, warm-up markers, bodyweight, per-side details, notes or rest times), send `movement` with each action’s exact Chinese `name` from `xunji_list_movements` and omit `key` and `label`. The MCP forwards the name and native fields unchanged; Xunji fills the action identity when the approved template is written. Native edits require `template_id`, current `base_version`, and synced `movement`; keep unchanged fields and rules intact.
 
-### Look up native movement keys
+### Choose official movement names
 
-`xunji_list_movements` returns the complete official public **names-only** table in one call, with no arguments. On startup the server fetches the [Foveluy/Xunji-movements README](https://github.com/Foveluy/Xunji-movements), locates the table by its two column labels, checks consecutive numbering and uniqueness, and checks the declared total when present, and atomically writes the name column to `DATA_DIR/official-movement-names.txt`. Deployment therefore needs access to `raw.githubusercontent.com` and a writable data directory when training or templates are enabled. For each official movement in a training record or simple weighted template, select its exact Chinese name from this list and pass it unchanged as `name`. If there is no clear match, ask before writing instead of inventing a name. Neither of these writes needs a movement key. Xunji's training and official plan read APIs also omit native movement keys. Use `xunji_find_native_movement` for exact `key`/`label` pairs, e.g. `{"names":["杠铃卧推","平板支撑"]}`. It reports per-name matches and sources without writing or calling Xunji by default. Set `include_agent_templates:true` to also read the current Agent folder; no other templates are read.
-
-The default lookup includes the five concrete pairs in the Agent Template Skill: 死虫、平板支撑、自重后弓步、杠铃卧推、引体向上. For additional names independent of the Agent folder, mount a read-only JSON file and set `XUNJI_NATIVE_MOVEMENT_CATALOG_FILE` to its in-container path. The file is loaded at startup and accepts only an array of verified native pairs (no tokens, notes or training data). Example:
-
-```json
-[{"key":"benchpress","label":"杠铃卧推"}]
-```
-
-Use explicit pairs from trusted native Xunji data, such as the `movement` entries of a v2 sync or normalized `applied[].data` after a user-approved template write. Import only the key and label, not the whole response. A local catalog is not an official export or a complete vendor catalog. If sources disagree or lack a key, the lookup reports `ambiguous` or `not_found`; it does not invent keys or silently fall back to a lossy simplified template. A template preview uses the same sources and still syncs the Agent folder to check versions and limits. The existing explicit confirmation requirement is unchanged.
+`xunji_list_movements` returns the complete official public **names-only** table in one call, with no arguments. On startup the server fetches the [Foveluy/Xunji-movements README](https://github.com/Foveluy/Xunji-movements), locates the table by its two column labels, checks consecutive numbering and uniqueness, and checks the declared total when present, and atomically writes the name column to `DATA_DIR/official-movement-names.txt`. Deployment therefore needs access to `raw.githubusercontent.com` and a writable data directory when training or templates are enabled. For each official movement in a training record or simple weighted template, select its exact Chinese name from this list and pass it unchanged as `name`. If there is no clear match, ask before writing instead of inventing a name. Neither of these writes needs a movement key. Xunji's training and official plan read APIs also omit native movement keys.
 
 Training, body, meal and custom food previews use upstream dry runs. Personal
-template changes sync current versions before local validation. Meal template
+template previews validate the payload and sync current versions before staging. Meal template
 application is a local preview because the Skill specifies only the endpoint.
 Its `application` object needs the upstream fields. Verify these against the
 current Xunji API before using this operation.

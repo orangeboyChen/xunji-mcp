@@ -1,6 +1,7 @@
 package xunji
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,56 +13,77 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func TestNativeTemplatePreviewResolvesKnownNames(t *testing.T) {
+func TestNameOnlyNativeTemplateIsForwardedUnchanged(t *testing.T) {
 	s := newService(Keys{Template: "template-fixture"})
 	var tick atomic.Int64
 	s.now = func() time.Time { return today.Add(time.Minute * time.Duration(tick.Add(1))) }
+	writes := make(chan object, 1)
 	s.client.Transport = transport(func(r *http.Request) (*http.Response, error) {
-		if r.URL.String() != syncTpl {
-			return nil, fmt.Errorf("unexpected upstream write during preview")
+		switch r.URL.String() {
+		case syncTpl:
+			return response("{\"template_versions\":{}}"), nil
+		case mutate:
+			var body object
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				return nil, err
+			}
+			writes <- body
+			return response("{\"applied\":[]}"), nil
+		default:
+			return nil, fmt.Errorf("unexpected upstream endpoint")
 		}
-		return response("{\"template_versions\":{\"existing\":3},\"templates\":[{\"movement\":[{\"label\":\"哑铃卧推\",\"key\":\"fixture-press\"},{\"label\":\"有歧义\",\"key\":\"fixture-1\"},{\"moves\":[[{\"label\":\"有歧义\",\"key\":\"fixture-2\"}]]}]}]}"), nil
 	})
 	c := client(t, s)
-	params := func(name string) object {
-		return object{"upserts": []any{object{"client_id": "fixture", "name": "训练 A", "movement": []any{
-			object{"name": name, "restTime": 60, "sets": []any{object{"reps": "10", "comment": "热身"}}},
-		}}}}
-	}
-	for name, want := range map[string]string{"哑铃卧推": "fixture-press", "死虫": "02761201-Dead-Bug_Waist", "平板支撑": "plan-king", "自重后弓步": "f_s_f172"} {
-		got := call(t, c, "preview_templates", params(name), false)
-		move := obj(arr(obj(arr(obj(got["changes"])["upserts"])[0])["movement"])[0])
-		if move["key"] != want || move["label"] != name || move["name"] != nil || num(move["restTime"]) != 60 || obj(arr(move["sets"])[0])["comment"] != "热身" {
-			t.Fatalf("incorrect preview: %v", move)
+	input := []any{object{"client_id": "fixture", "name": "训练 A", "movement": []any{
+		object{"name": "杠铃深蹲", "restTime": 60, "sets": []any{
+			object{"reps": "5", "weight": "20", "unit": "kg", "setType": "热", "comment": "热身", "done": false, "time": 0},
+			object{"reps": "6", "weight": "45", "unit": "kg", "done": false, "time": 0},
+		}},
+		object{"name": "哑铃保加利亚蹲", "restTime": 60, "singleSide": true, "sets": []any{
+			object{"reps": "12", "weight": "8", "left_weight": "8", "unit": "kg", "comment": "每侧", "done": false, "time": 0},
+		}},
+	}, "rules": object{}}}
+	assertSameUpserts := func(actual any) {
+		t.Helper()
+		want, _ := json.Marshal(input)
+		got, err := json.Marshal(actual)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("name-only native input was transformed: got %s, want %s", got, want)
 		}
 	}
-	for _, name := range []string{"未找到", "有歧义"} {
-		r, err := c.CallTool(t.Context(), &mcp.CallToolParams{Name: "xunji_preview_templates", Arguments: params(name)})
-		if err != nil || !r.IsError || !strings.Contains(r.Content[0].(*mcp.TextContent).Text, "upserts[0].movement[0].name") {
-			t.Fatalf("expected field-specific rejection for %s: %v %v", name, r, err)
+	preview := call(t, c, "preview_templates", object{"upserts": input}, false)
+	assertSameUpserts(obj(preview["changes"])["upserts"])
+	if len(writes) != 0 {
+		t.Fatal("preview wrote a template")
+	}
+	id := text(preview["preview_id"])
+	call(t, c, "confirm", object{"preview_id": id, "confirmed": true}, false)
+	select {
+	case body := <-writes:
+		assertSameUpserts(body["upserts"])
+		if body["confirmed"] != true || body["mutation_id"] != id {
+			t.Fatalf("missing confirmation or idempotency marker: %v", body)
 		}
+	default:
+		t.Fatal("confirmed template was not written")
 	}
-	group := object{"key": "fixture-group", "label": "超组", "moves": []any{[]any{
-		object{"name": "死虫", "sets": object{"reps": "8"}},
-		object{"key": "fixture-explicit", "label": "已有子动作", "sets": object{"reps": "10"}},
-	}}}
-	batch := object{"upserts": []any{object{"client_id": "superset", "name": "组合 A", "movement": []any{group}}}}
-	preview := call(t, c, "preview_templates", batch, false)
-	up := obj(arr(obj(preview["changes"])["upserts"])[0])
-	resolvedGroup := obj(arr(up["movement"])[0])
-	children := arr(arr(resolvedGroup["moves"])[0])
-	if obj(children[0])["key"] != "02761201-Dead-Bug_Waist" || obj(children[1])["key"] != "fixture-explicit" {
-		t.Fatalf("superset children not preserved and resolved: %v", children)
-	}
+}
 
-	explicit := object{"upserts": []any{object{"name": "连接器测试", "client_id": "fixture-explicit", "movement": []any{
-		object{"key": "1", "label": "杠铃卧推", "sets": []any{object{"reps": "1", "weight": "20"}}},
-	}}}}
-	gotExplicit := call(t, c, "preview_templates", explicit, false)
-	upExplicit := obj(arr(obj(gotExplicit["changes"])["upserts"])[0])
-	moveExplicit := obj(arr(upExplicit["movement"])[0])
-	if moveExplicit["key"] != "1" || upExplicit["movements"] != nil {
-		t.Fatalf("explicit native test key was rewritten or switched to simplified: %v", upExplicit)
+func TestNativeTemplateExplicitFieldsArePreserved(t *testing.T) {
+	s := fake("{\"template_versions\":{\"existing\":3}}")
+	var tick atomic.Int64
+	s.now = func() time.Time { return today.Add(time.Minute * time.Duration(tick.Add(1))) }
+	c := client(t, s)
+	group := object{"key": "fixture-group", "label": "超组", "moves": []any{[]any{
+		object{"key": "fixture-child", "label": "原生动作", "sets": object{"reps": "10"}},
+	}}}
+	preview := call(t, c, "preview_templates", object{"upserts": []any{object{
+		"client_id": "superset", "name": "组合 A", "movement": []any{group},
+	}}}, false)
+	up := obj(arr(obj(preview["changes"])["upserts"])[0])
+	children := arr(arr(obj(arr(up["movement"])[0])["moves"])[0])
+	if obj(children[0])["key"] != "fixture-child" || up["movements"] != nil {
+		t.Fatalf("native superset was rewritten: %v", up)
 	}
 
 	edit := object{"template_id": "existing", "base_version": 3, "name": "训练 B", "rules": object{"app_rule": true}, "movement": []any{
@@ -69,7 +91,8 @@ func TestNativeTemplatePreviewResolvesKnownNames(t *testing.T) {
 	}}
 	got := call(t, c, "preview_templates", object{"upserts": []any{edit}}, false)
 	upsert := obj(arr(obj(got["changes"])["upserts"])[0])
-	if obj(upsert["rules"])["app_rule"] != true || obj(arr(upsert["movement"])[0])["app_field"] != true {
+	move := obj(arr(upsert["movement"])[0])
+	if obj(upsert["rules"])["app_rule"] != true || move["app_field"] != true || move["key"] != "existing-key" {
 		t.Fatalf("native edit lost fields: %v", upsert)
 	}
 }
