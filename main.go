@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
@@ -79,6 +80,7 @@ func serveWithMovementCatalog(ctx context.Context, c config, refresh func(contex
 			return fmt.Errorf("initialize official movement list: %w", err)
 		}
 		c.movementNames = names
+		slog.InfoContext(ctx, "official movement list refreshed", "count", len(names))
 	}
 	h, closeDB, err := c.open()
 	if err != nil {
@@ -87,6 +89,7 @@ func serveWithMovementCatalog(ctx context.Context, c config, refresh func(contex
 	defer closeDB()
 	srv := &http.Server{Addr: c.addr, Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 90 * time.Second}
 	done := make(chan error, 1)
+	slog.InfoContext(ctx, "starting xunji MCP server", "addr", c.addr, "oauth_enabled", c.oauth.Enabled())
 	go func() { done <- srv.ListenAndServe() }()
 	select {
 	case err := <-done:
@@ -99,6 +102,13 @@ func serveWithMovementCatalog(ctx context.Context, c config, refresh func(contex
 }
 
 func main() {
+	level := slog.LevelInfo
+	if raw := strings.TrimSpace(os.Getenv("LOG_LEVEL")); raw != "" {
+		if err := level.UnmarshalText([]byte(raw)); err != nil {
+			log.Fatal("invalid LOG_LEVEL; use debug, info, warn or error")
+		}
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := serve(ctx, fromEnv()); err != nil && !errors.Is(err, http.ErrServerClosed) {
