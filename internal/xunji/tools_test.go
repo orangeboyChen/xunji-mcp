@@ -177,7 +177,7 @@ func TestAllOperations(t *testing.T) {
 		{"custom_food", custom, object{"food": object{"name": "food", "units": []any{}, "ntr": ntr}}},
 		{"apply_meal_template", applyMeal, object{"application": object{"template_id": "test", "date": day}}},
 		{"body", putBody, object{"records": []any{object{"datestr": day, "type": "weist", "value": 75.5}}}},
-		{"templates", mutate, object{"upserts": []any{object{"name": "Push A", "client_id": "push", "movements": moves}}}},
+		{"templates", mutate, object{"upserts": []any{object{"name": "Push A", "client_id": "push", "movements": []any{object{"name": "杠铃卧推", "sets": []any{object{"reps": 5, "weight": 30, "unit": "kg"}}}}}}}},
 	} {
 		tick.Add(61)
 		r := call(t, c, "preview_"+tc.name, tc.p, false)
