@@ -97,6 +97,7 @@ const day = "2026-05-05"
 
 func TestAllOperations(t *testing.T) {
 	s := newService(all)
+	s.movementNames = []string{"杠铃卧推", "自重深蹲"}
 	var tick atomic.Int64
 	s.now = func() time.Time { return today.Add(time.Duration(tick.Load()) * time.Second) }
 	type request struct {
@@ -129,7 +130,7 @@ func TestAllOperations(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		r := call(t, c, "list_movements", object{}, false)
-		if len(arr(r["names"])) != len(movementNames) {
+		if len(arr(r["names"])) != 2 {
 			t.Fatal(r)
 		}
 	}

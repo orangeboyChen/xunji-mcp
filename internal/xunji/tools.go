@@ -9,9 +9,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func Handler(keys Keys, catalog []NativeMovement) http.Handler {
+func Handler(keys Keys, catalog []NativeMovement, movementNames []string) http.Handler {
 	s := newService(keys)
 	s.nativeCatalog = slices.Clone(catalog)
+	s.movementNames = slices.Clone(movementNames)
 	return s.handler()
 }
 
@@ -84,7 +85,7 @@ func (s *service) register(server *mcp.Server) {
 		stage("training", "Preview 1-4 same-day workouts. Before selecting official movements, call xunji_list_movements without arguments and use exact Chinese names from the returned list. If no clear match, ask the user instead of guessing. For edits first read full data and preserve localid, start/end (ms), notes, title and all sets. Use sets with weight and reps as strings, unit, done, optional rpe and items for supersets. For native cardio use a single cardio=true movement with recordPreset and metrics, omit sets.", schema(object{"trains": array(train)}, "trains"), putTrain)
 	}
 	if s.keys.Train != "" || s.keys.Template != "" {
-		add("list_movements", "Read the complete embedded official Xunji Chinese movement name table in one call, with no network request. Choose official movements for training and simple template creation from this returned list, and pass the exact Chinese name as name. This table does not contain native keys. Ask if multiple matches are plausible.", empty, s.movements)
+		add("list_movements", "Read the complete official Xunji Chinese movement name table loaded at startup, with no network request during this call. Choose official movements for training and simple template creation from this returned list, and pass the exact Chinese name as name. This table does not contain native keys. Ask if multiple matches are plausible.", empty, s.movements)
 	}
 	if s.keys.Search != "" {
 		read("search_food", "Search the official food catalog. Use foods with nutrients per 100 g, units and uniquekey.", schema(object{"keyword": str("Food name"), "limit": integer}, "keyword"), search)
