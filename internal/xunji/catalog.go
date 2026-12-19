@@ -15,8 +15,8 @@ const catalogURL = "https://raw.githubusercontent.com/Foveluy/Xunji-movements/ma
 
 var movementRow = regexp.MustCompile("(?m)^\\| *[0-9]+ *\\| *([^|]+?) *\\| *\\r?$")
 
-// The search term stays local. This anonymous request carries no user data.
-func (s *service) movements(ctx context.Context, _ string, p object) (any, error) {
+// The anonymous catalog request carries no user data.
+func (s *service) movements(ctx context.Context, _ string, _ object) (any, error) {
 	key := sha256.Sum256([]byte(catalogURL))
 	s.mu.Lock()
 	hit := s.cache[key]
@@ -29,8 +29,9 @@ func (s *service) movements(ctx context.Context, _ string, p object) (any, error
 			return nil, errors.New("movement catalog unavailable")
 		}
 		defer res.Body.Close()
-		data, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-		if err != nil || res.StatusCode != 200 {
+		const maxCatalogBytes = 1 << 20
+		data, err := io.ReadAll(io.LimitReader(res.Body, maxCatalogBytes+1))
+		if err != nil || len(data) > maxCatalogBytes || res.StatusCode != 200 {
 			return nil, errors.New("cannot read movement catalog")
 		}
 		names = nil
@@ -44,24 +45,5 @@ func (s *service) movements(ctx context.Context, _ string, p object) (any, error
 		s.cache[key] = entry{names, s.now().Add(7 * 24 * time.Hour)}
 		s.mu.Unlock()
 	}
-	matches := []string{}
-	for _, name := range names {
-		if strings.Contains(name, text(p["keyword"])) {
-			matches = append(matches, name)
-		}
-	}
-	limit := num(p["limit"])
-	if limit < 1 || limit > 100 {
-		limit = 30
-	}
-	start := min(max(num(p["offset"]), 0), len(matches))
-	end := min(start+limit, len(matches))
-	out := object{
-		"names": matches[start:end], "total": len(matches), "offset": start,
-		"source": "https://github.com/Foveluy/Xunji-movements",
-	}
-	if end < len(matches) {
-		out["next_offset"] = end
-	}
-	return out, nil
+	return object{"names": names, "total": len(names), "source": "https://github.com/Foveluy/Xunji-movements"}, nil
 }

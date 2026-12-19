@@ -3,7 +3,7 @@ package xunji
 const templateNamePattern = "^[a-zA-Z0-9一-鿿 ]+$"
 
 const templatePreviewDescription = "Sync and preview a mutation in the single Agent folder. " +
-	"Before choosing an official action name, call xunji_find_movement; it searches or pages the official Chinese name table. For simple new weighted sets, send name, a stable client_id and movements. " +
+	"Before choosing an official action name, call xunji_find_movement; it returns the entire official Chinese name table. For simple new weighted sets, send name, a stable client_id and movements. " +
 	"For native creation (bodyweight, timers, per-side settings, rest, notes or supersets), send name, client_id and movement. For a new native action, use native key and label or an exact name returned by xunji_find_native_movement. The public name catalog cannot supply native keys. " +
 	"For edits, call xunji_get_templates first; send name, template_id, current base_version and movement, preserving unchanged native fields and rules. " +
 	"Send exactly one of movement or movements per upsert, never both. " +

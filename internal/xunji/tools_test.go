@@ -134,8 +134,8 @@ func TestAllOperations(t *testing.T) {
 		t.Fatalf("list: %v %d", err, len(listed.Tools))
 	}
 	for i := 0; i < 2; i++ {
-		r := call(t, c, "find_movement", object{"keyword": "卧推"}, false)
-		if len(arr(r["names"])) != 1 {
+		r := call(t, c, "find_movement", object{}, false)
+		if len(arr(r["names"])) != 2 {
 			t.Fatal(r)
 		}
 	}
