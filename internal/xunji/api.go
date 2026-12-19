@@ -44,14 +44,15 @@ type entry struct {
 }
 
 type service struct {
-	keys       Keys
-	client     *http.Client
-	now        func() time.Time
-	mu         sync.Mutex
-	next       map[string]time.Time
-	cache      map[[32]byte]entry
-	generation uint64
-	pending    map[string]*preview
+	keys          Keys
+	nativeCatalog []NativeMovement
+	client        *http.Client
+	now           func() time.Time
+	mu            sync.Mutex
+	next          map[string]time.Time
+	cache         map[[32]byte]entry
+	generation    uint64
+	pending       map[string]*preview
 }
 
 func newService(keys Keys) *service {

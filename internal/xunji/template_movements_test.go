@@ -1,6 +1,7 @@
 package xunji
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -53,6 +54,16 @@ func TestNativeTemplatePreviewResolvesKnownNames(t *testing.T) {
 		t.Fatalf("superset children not preserved and resolved: %v", children)
 	}
 
+	explicit := object{"upserts": []any{object{"name": "连接器测试", "client_id": "fixture-explicit", "movement": []any{
+		object{"key": "1", "label": "杠铃卧推", "sets": []any{object{"reps": "1", "weight": "20"}}},
+	}}}}
+	gotExplicit := call(t, c, "preview_templates", explicit, false)
+	upExplicit := obj(arr(obj(gotExplicit["changes"])["upserts"])[0])
+	moveExplicit := obj(arr(upExplicit["movement"])[0])
+	if moveExplicit["key"] != "1" || upExplicit["movements"] != nil {
+		t.Fatalf("explicit native test key was rewritten or switched to simplified: %v", upExplicit)
+	}
+
 	edit := object{"template_id": "existing", "base_version": 3, "name": "训练 B", "rules": object{"app_rule": true}, "movement": []any{
 		object{"key": "existing-key", "label": "原生动作", "app_field": true, "sets": []any{object{"reps": "10", "app_set_field": 123}}},
 	}}
@@ -63,7 +74,7 @@ func TestNativeTemplatePreviewResolvesKnownNames(t *testing.T) {
 	}
 }
 
-func TestTemplateSchemaRejectsAmbiguousInputs(t *testing.T) {
+func TestTemplatePreviewRejectsAmbiguousInputs(t *testing.T) {
 	s := newService(Keys{Template: "template-fixture"})
 	s.client.Transport = transport(func(*http.Request) (*http.Response, error) {
 		t.Error("invalid schema reached upstream")
@@ -76,7 +87,22 @@ func TestTemplateSchemaRejectsAmbiguousInputs(t *testing.T) {
 	}
 	found := false
 	for _, tool := range list.Tools {
-		found = found || tool.Name == "xunji_preview_templates"
+		if tool.Name != "xunji_preview_templates" {
+			continue
+		}
+		found = true
+		raw, err := json.Marshal(tool.InputSchema)
+		var wire object
+		if err != nil || json.Unmarshal(raw, &wire) != nil {
+			t.Fatal("invalid published template schema")
+		}
+		upserts := obj(obj(wire["properties"])["upserts"])
+		item := obj(upserts["items"])
+		fields := obj(item["properties"])
+		if obj(fields["movement"])["type"] != "array" || obj(fields["movements"])["type"] != "array" ||
+			strings.Contains(string(raw), "\"oneOf\"") || strings.Contains(string(raw), "\"anyOf\"") {
+			t.Fatal("movement variants must be declared directly for connector clients")
+		}
 	}
 	if !found {
 		t.Fatal("template preview missing in tools/list")

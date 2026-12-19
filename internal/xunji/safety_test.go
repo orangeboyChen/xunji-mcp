@@ -117,10 +117,16 @@ func TestInvalidChanges(t *testing.T) {
 func TestTemplates(t *testing.T) {
 	versions := object{"a": 1}
 	current := object{"template_versions": versions, "folder": object{"version": 1}}
-	create := object{"name": "Plan 2", "client_id": "b", "movement": []any{object{"moves": []any{[]any{object{"sets": object{}}}}}}}
+	validate := func(p, current object) error {
+		if err := validateTemplateInputs(p); err != nil {
+			return err
+		}
+		return validateTemplates(p, current)
+	}
+	create := object{"name": "Plan 2", "client_id": "b", "movement": []any{object{"key": "fixture-group", "label": "组合", "moves": []any{[]any{object{"key": "fixture-child", "label": "子动作", "sets": object{}}}}}}}
 	del := object{"template_id": "a", "base_version": 1}
 	valid := object{"upserts": []any{create}, "deletes": []any{del}, "folder_update": object{"name": "训练 A", "base_version": 1}}
-	if err := validateTemplates(valid, current); err != nil {
+	if err := validate(valid, current); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []object{
@@ -131,17 +137,17 @@ func TestTemplates(t *testing.T) {
 		{"upserts": []any{object{"template_id": "a", "base_version": 1, "name": "A", "movements": []any{}}}},
 		{"upserts": []any{object{"client_id": "c", "name": "A", "movement": []any{object{"moves": []any{[]any{object{}}}}}}}},
 	} {
-		if err := validateTemplates(p, current); err == nil {
+		if err := validate(p, current); err == nil {
 			t.Fatal(p)
 		}
 	}
 	for i := 0; i < 13; i++ {
 		versions[fmt.Sprint(i)] = 1
 	}
-	if err := validateTemplates(object{"upserts": []any{create}}, current); err == nil {
+	if err := validate(object{"upserts": []any{create}}, current); err == nil {
 		t.Fatal("accepted template 15")
 	}
-	if err := validateTemplates(valid, current); err != nil {
+	if err := validate(valid, current); err != nil {
 		t.Fatal(err)
 	}
 	if err := checkMoves([]any{object{"moves": []any{make([]any, 16)}}}, false); err == nil {

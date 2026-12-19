@@ -54,6 +54,9 @@ func (s *service) stage(ctx context.Context, owner, endpoint string, p object) (
 			}
 		}
 	case mutate:
+		if err := validateTemplateInputs(p); err != nil {
+			return nil, err
+		}
 		current, err := s.call(ctx, syncTpl, object{})
 		if err != nil {
 			return nil, err
@@ -61,7 +64,7 @@ func (s *service) stage(ctx context.Context, owner, endpoint string, p object) (
 		if err := validateTemplates(p, obj(current)); err != nil {
 			return nil, err
 		}
-		if err := resolveNewTemplateMovements(p, obj(current)); err != nil {
+		if err := resolveNewTemplateMovements(p, nativeMovements(s.nativeCatalog, obj(current))); err != nil {
 			return nil, err
 		}
 	default:
