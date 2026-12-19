@@ -142,7 +142,7 @@ func validateTemplateInputs(p object) error {
 			field += "s"
 		}
 		if simple == nil {
-			if err := checkNativeIdentities(moves, field, create); err != nil {
+			if err := checkNativeIdentities(moves, field); err != nil {
 				return err
 			}
 		}
@@ -153,8 +153,12 @@ func validateTemplateInputs(p object) error {
 	return nil
 }
 
-func checkNativeIdentities(moves any, field string, create bool) error {
-	check := func(m object, path string, allowName bool) error {
+func checkNativeIdentities(moves any, field string) error {
+	check := func(m object, path string, allowName, allowCustom bool) error {
+		if m["custom"] != nil && (!allowCustom || m["custom"] != true || m["key"] != nil ||
+			m["label"] != nil || !validCatalogField(strings.TrimSpace(text(m["name"])))) {
+			return fmt.Errorf("%s: custom requires a named individual action without key or label", path)
+		}
 		key, label := text(m["key"]), text(m["label"])
 		if key != "" && label != "" {
 			return nil
@@ -167,18 +171,58 @@ func checkNativeIdentities(moves any, field string, create bool) error {
 	for i, item := range arr(moves) {
 		m := obj(item)
 		path := fmt.Sprintf("%s[%d]", field, i)
-		if err := check(m, path, create && m["moves"] == nil); err != nil {
+		if err := check(m, path, m["moves"] == nil, m["moves"] == nil); err != nil {
 			return err
 		}
 		for j, round := range arr(m["moves"]) {
 			for k, child := range arr(round) {
-				if err := check(obj(child), fmt.Sprintf("%s.moves[%d][%d]", path, j, k), create); err != nil {
+				if err := check(obj(child), fmt.Sprintf("%s.moves[%d][%d]", path, j, k), true, false); err != nil {
 					return err
 				}
 			}
 		}
 	}
 	return nil
+}
+
+func walkNativeActions(moves any, visit func(object)) {
+	for _, item := range arr(moves) {
+		m := obj(item)
+		visit(m)
+		for _, round := range arr(m["moves"]) {
+			for _, child := range arr(round) {
+				visit(obj(child))
+			}
+		}
+	}
+}
+
+// Name-only input can add actions, not erase the identity of an existing one.
+func checkNamedAdditions(item, current object, field string) error {
+	namelessKey := map[string]bool{}
+	walkNativeActions(item["movement"], func(m object) {
+		if m["key"] == nil && m["label"] == nil {
+			namelessKey[normalizedMovementName(text(m["name"]))] = true
+		}
+	})
+	if len(namelessKey) == 0 {
+		return nil
+	}
+	for _, raw := range arr(current["templates"]) {
+		template := obj(raw)
+		if text(template["template_id"]) != text(item["template_id"]) {
+			continue
+		}
+		conflict := false
+		walkNativeActions(template["movement"], func(m object) {
+			conflict = conflict || namelessKey[normalizedMovementName(text(m["label"]))] || namelessKey[normalizedMovementName(text(m["name"]))]
+		})
+		if conflict {
+			return fmt.Errorf("%s.movement: retain key and label for existing actions; name-only input is for additions", field)
+		}
+		return nil
+	}
+	return fmt.Errorf("%s.movement: the synced template is missing; cannot distinguish new actions", field)
 }
 
 func validateTemplates(p, current object) error {
@@ -209,6 +253,11 @@ func validateTemplates(p, current object) error {
 			}
 			if item["base_version"] == nil || versions[id] == nil || num(versions[id]) != num(item["base_version"]) {
 				return fmt.Errorf("%s.base_version: template version conflict; sync again", field)
+			}
+			if i >= len(del) {
+				if err := checkNamedAdditions(item, current, field); err != nil {
+					return err
+				}
 			}
 		} else {
 			if i < len(del) {

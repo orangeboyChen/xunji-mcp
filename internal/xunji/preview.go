@@ -14,11 +14,13 @@ type preview struct {
 	body            object
 	expires         time.Time
 	busy            bool
+	customKeys      map[string]string
 }
 
 func (s *service) stage(ctx context.Context, owner, endpoint string, p object) (any, error) {
 	id := rand.Text()
 	var check any
+	var customKeys map[string]string
 	var err error
 	switch endpoint {
 	case putTrain:
@@ -64,6 +66,10 @@ func (s *service) stage(ctx context.Context, owner, endpoint string, p object) (
 		if err := validateTemplates(p, obj(current)); err != nil {
 			return nil, err
 		}
+		customKeys, err = s.planCustomMovements(p, obj(current))
+		if err != nil {
+			return nil, err
+		}
 
 	default:
 		return nil, errors.New("unsupported write")
@@ -90,7 +96,7 @@ func (s *service) stage(ctx context.Context, owner, endpoint string, p object) (
 		return nil, errors.New("too many pending previews")
 	}
 	expires := now.Add(15 * time.Minute)
-	s.pending[id] = &preview{owner, endpoint, p, expires, false}
+	s.pending[id] = &preview{owner: owner, endpoint: endpoint, body: p, expires: expires, customKeys: customKeys}
 	return object{"preview_id": id, "expires_at": expires, "changes": p, "dry_run_result": check, "status": "pending user confirmation"}, nil
 }
 
@@ -114,7 +120,18 @@ func (s *service) confirm(ctx context.Context, owner string, input object) (any,
 	if v.endpoint == putBody || v.endpoint == mutate {
 		body["confirmed"] = true
 	}
-	data, err := s.call(ctx, v.endpoint, body)
+	var data any
+	var err error
+	if len(v.customKeys) != 0 {
+		var keys map[string]string
+		keys, err = s.customDB.resolve(ctx, v.customKeys)
+		if err == nil {
+			body = bindCustomMovements(body, keys)
+		}
+	}
+	if err == nil {
+		data, err = s.call(ctx, v.endpoint, body)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil {

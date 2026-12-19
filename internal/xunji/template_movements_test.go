@@ -137,7 +137,6 @@ func TestTemplatePreviewRejectsAmbiguousInputs(t *testing.T) {
 		{"client_id": "new", "name": "推 A"},
 		{"client_id": "new", "name": "推 A（热身）", "movements": simple},
 		{"template_id": "existing", "base_version": 1, "name": "推 A", "movements": simple},
-		{"template_id": "existing", "base_version": 1, "name": "推 A", "movement": native},
 		{"client_id": "new", "name": "推 A", "movements": []any{object{"name": "杠铃卧推", "sets": []any{object{"weight": 50}}}}},
 	} {
 		r, err := c.CallTool(t.Context(), &mcp.CallToolParams{Name: "xunji_preview_templates", Arguments: object{"upserts": []any{bad}}})
