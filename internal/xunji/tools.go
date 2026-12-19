@@ -106,9 +106,6 @@ func (s *service) register(server *mcp.Server) {
 	}
 	if s.keys.Template != "" {
 		read("get_templates", "Sync the current Agent folder, versions, limits and all personal training templates.", empty, syncTpl)
-		add("find_native_movement", "Find exact native key/label pairs for up to 15 Chinese names. Checks the local trusted catalog and official Skill examples without writing anything. Set include_agent_templates=true to also check the current Agent folder. The public names-only catalog is not a source of keys. Do not choose an ambiguous match or guess a missing key.", schema(object{
-			"names": boundedArray(str("Exact Chinese movement label"), 1, 15), "include_agent_templates": flag,
-		}, "names"), s.findNativeMovements)
 		stage("templates", templatePreviewDescription, templatePreviewSchema(), mutate)
 	}
 	if s.keys.Train != "" || s.keys.Food != "" || s.keys.Template != "" || s.keys.Body != "" {

@@ -3,10 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestNativeCatalogDeploymentSetting(t *testing.T) {
@@ -29,10 +26,15 @@ func TestNativeCatalogDeploymentSetting(t *testing.T) {
 	}
 	defer closeDB()
 	req := mcpClient(t, h, "")
-	got, err := req.CallTool(t.Context(), &mcp.CallToolParams{
-		Name: "xunji_find_native_movement", Arguments: map[string]any{"names": []string{"示例动作"}},
-	})
-	if err != nil || got.IsError || !strings.Contains(got.Content[0].(*mcp.TextContent).Text, "fixture-native") {
-		t.Fatalf("mounted catalog did not reach MCP lookup: %#v %v", got, err)
+	got, err := req.ListTools(t.Context(), nil)
+	if err != nil || len(got.Tools) != 4 {
+		t.Fatalf("unexpected template tool surface: %#v %v", got, err)
+	}
+	want := map[string]bool{"xunji_get_templates": true, "xunji_preview_templates": true, "xunji_list_movements": true, "xunji_confirm": true}
+	for _, tool := range got.Tools {
+		if !want[tool.Name] {
+			t.Fatalf("unexpected template tool %q", tool.Name)
+		}
+		delete(want, tool.Name)
 	}
 }

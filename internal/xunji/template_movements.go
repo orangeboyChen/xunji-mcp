@@ -1,45 +1,6 @@
 package xunji
 
-import (
-	"context"
-	"fmt"
-	"slices"
-)
-
-func (s *service) findNativeMovements(ctx context.Context, _ string, p object) (any, error) {
-	var current object
-	includeSynced := p["include_agent_templates"] == true
-	if includeSynced {
-		res, err := s.call(ctx, syncTpl, object{})
-		if err != nil {
-			return nil, err
-		}
-		current = obj(res)
-	}
-	idx := nativeMovements(s.nativeCatalog, current)
-	out := make([]object, 0, len(arr(p["names"])))
-	for _, v := range arr(p["names"]) {
-		name := text(v)
-		keys := idx[name]
-		ordered := make([]string, 0, len(keys))
-		for key := range keys {
-			ordered = append(ordered, key)
-		}
-		slices.Sort(ordered)
-		candidates := make([]object, 0, len(ordered))
-		for _, key := range ordered {
-			candidates = append(candidates, object{"key": key, "label": name, "sources": keys[key]})
-		}
-		status := "not_found"
-		if len(candidates) == 1 {
-			status = "matched"
-		} else if len(candidates) > 1 {
-			status = "ambiguous"
-		}
-		out = append(out, object{"name": name, "status": status, "matches": candidates})
-	}
-	return object{"results": out, "included_agent_templates": includeSynced, "local_catalog_loaded": len(s.nativeCatalog) != 0}, nil
-}
+import "fmt"
 
 func resolveNewTemplateMovements(p object, keys nativeIndex) error {
 	resolve := func(m object, field string, group bool) error {
@@ -51,10 +12,10 @@ func resolveNewTemplateMovements(p object, keys nativeIndex) error {
 		}
 		name := text(m["name"])
 		if name == "" {
-			return fmt.Errorf("%s: provide native key and label or an exact name resolved by xunji_find_native_movement", field)
+			return fmt.Errorf("%s: provide native key and label or an exact name already known to the server", field)
 		}
 		if len(keys[name]) != 1 {
-			return fmt.Errorf("%s.name: no unique native key; use xunji_find_native_movement to check available sources; do not guess or switch to lossy simple input", field)
+			return fmt.Errorf("%s.name: no unique native key; use verified native movement data; do not guess or switch to lossy simple input", field)
 		}
 		for key := range keys[name] {
 			m["key"], m["label"] = key, name

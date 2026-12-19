@@ -35,7 +35,7 @@ func TestLoadNativeCatalog(t *testing.T) {
 	}
 }
 
-func TestNativeLookupAndPreviewWithEmptyFolder(t *testing.T) {
+func TestNativePreviewWithEmptyFolder(t *testing.T) {
 	s := newService(Keys{Template: "synthetic-template"})
 	s.nativeCatalog = []NativeMovement{
 		{Key: "fixture-press", Label: "哑铃推举"},
@@ -52,26 +52,6 @@ func TestNativeLookupAndPreviewWithEmptyFolder(t *testing.T) {
 		return response("{\"folder\":null,\"folder_deleted\":true,\"template_versions\":{},\"templates\":[]}"), nil
 	})
 	c := client(t, s)
-	result := call(t, c, "find_native_movement", object{
-		"names": []string{"哑铃推举", "杠铃卧推", "引体向上", "平板支撑", "哑铃", "不存在"},
-	}, false)
-	rows := arr(result["results"])
-	if len(rows) != 6 || len(syncCalls) != 0 || result["local_catalog_loaded"] != true {
-		t.Fatalf("unexpected catalog response: %v", result)
-	}
-	for i, want := range []struct{ status, key, source string }{
-		{"matched", "fixture-press", "local_catalog"}, {"matched", "benchpress", "xunji_skill_example"},
-		{"matched", "weight_pullup", "xunji_skill_example"}, {"ambiguous", "", ""}, {"not_found", "", ""}, {"not_found", "", ""},
-	} {
-		row := obj(rows[i])
-		items := arr(row["matches"])
-		if row["status"] != want.status {
-			t.Fatalf("bad status: %v", row)
-		}
-		if want.key != "" && (len(items) != 1 || obj(items[0])["key"] != want.key || arr(obj(items[0])["sources"])[0] != want.source) {
-			t.Fatalf("bad key or provenance: %v", row)
-		}
-	}
 	preview := call(t, c, "preview_templates", object{"upserts": []any{object{
 		"name": "肩 A", "client_id": "fixture", "movement": []any{object{
 			"name": "哑铃推举", "restTime": 60,
@@ -83,18 +63,4 @@ func TestNativeLookupAndPreviewWithEmptyFolder(t *testing.T) {
 		obj(arr(m["sets"])[0])["comment"] != "热身" || len(syncCalls) != 1 {
 		t.Fatalf("preview failed to retain native fields without writing: %v", m)
 	}
-}
-
-func TestNativeLookupMayIncludeAgentTemplates(t *testing.T) {
-	s := fake("{\"templates\":[{\"movement\":[{\"label\":\"平板支撑\",\"key\":\"plan-king\"},{\"label\":\"已同步动作\",\"key\":\"fixture-key\"}]}]}")
-	c := client(t, s)
-	r := call(t, c, "find_native_movement", object{"names": []string{"已同步动作", "平板支撑"}, "include_agent_templates": true}, false)
-	rows := arr(r["results"])
-	first := obj(arr(obj(rows[0])["matches"])[0])
-	second := obj(arr(obj(rows[1])["matches"])[0])
-	if first["key"] != "fixture-key" || arr(first["sources"])[0] != "agent_template" || len(arr(second["sources"])) != 2 {
-		t.Fatal(r)
-	}
-	failed := client(t, fake(""))
-	call(t, failed, "find_native_movement", object{"names": []string{"已同步动作"}, "include_agent_templates": true}, true)
 }
