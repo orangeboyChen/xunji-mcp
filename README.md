@@ -29,15 +29,27 @@ With all keys blank the authenticated endpoint exposes no tools.
 
 ## Choose access mode
 
-**With all four `OAUTH_*` variables unset, anyone who can reach `/mcp`
-can use all enabled tools, including writes.** Keep anonymous mode on a trusted
-network. Use `LISTEN_ADDR=127.0.0.1:8080` for local access. No OAuth routes
-or grant database are created in this mode. A preview ID is then the only
-secret needed to confirm a pending change.
+**Without `MCP_BEARER_TOKEN` or OAuth configured, anyone who can reach
+`/mcp` can use all enabled tools, including writes.** Keep anonymous mode on
+a trusted network. Use `LISTEN_ADDR=127.0.0.1:8080` for local access. A
+preview ID is the only secret needed to confirm a pending change in anonymous
+mode. OAuth routes and the grant database are created only when OAuth is
+configured.
 
-Configure all four variables before publishing a public URL. Partial
-configuration stops startup. Replace any previous provider-specific names
-when upgrading. OAuth discovery failures never enable anonymous access.
+Serve authenticated requests over HTTPS. If using OAuth, set all four
+`OAUTH_*` variables. Partial OAuth configuration stops startup. Replace any
+previous provider-specific names when upgrading. OAuth discovery failures
+never enable anonymous access.
+
+## Connect with a static bearer token
+
+Set `MCP_BEARER_TOKEN` to a dedicated, randomly generated secret. Add
+`https://xunji.example.com/mcp` as a Streamable HTTP MCP and configure your
+client to send the secret in the `Authorization: Bearer <token>` header.
+This credential grants access to every enabled Xunji tool, including previews
+and confirmations. The `XUNJI_*_KEY` values authenticate upstream API calls.
+Static bearer authentication can be used by itself or alongside ChatGPT OAuth.
+To rotate the static token, update the secret on both ends and restart Xunji MCP.
 
 ## Connect ChatGPT with OAuth
 

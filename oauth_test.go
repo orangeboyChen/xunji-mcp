@@ -199,6 +199,8 @@ func (f *oauthFixture) login(h http.Handler) string {
 
 func TestMCPOAuth(t *testing.T) {
 	f := newOAuthFixture(t)
+	const staticToken = "fixture-static-bearer"
+	f.config.BearerToken = staticToken
 	cfg := config{origin: publicMCPOrigin + "/", dir: t.TempDir(), oauth: f.config}
 	cfg.keys.Body = "synthetic"
 	h, closeDB, err := cfg.open()
@@ -236,6 +238,9 @@ func TestMCPOAuth(t *testing.T) {
 	}
 	for _, token := range []string{"", "retired-static-token", "provider-token", cfg.keys.Body} {
 		reject(h, token)
+	}
+	if tools, err := mcpClient(t, h, staticToken).ListTools(t.Context(), nil); err != nil || len(tools.Tools) != 3 {
+		t.Fatalf("static bearer tools: %v", err)
 	}
 	verifier := oauth2.GenerateVerifier()
 	for key, value := range map[string]string{"client_id": "https://chatgpt.com.evil.example/oauth/client.json", "redirect_uri": "https://chatgpt.com/connector/oauth/other", "code_challenge_method": "plain", "resource": otherOrigin + "/mcp", "scope": "write"} {
@@ -425,5 +430,28 @@ func TestOpenMCP(t *testing.T) {
 	result, err := c.CallTool(t.Context(), &mcp.CallToolParams{Name: "xunji_get_body", Arguments: map[string]any{"start_date": "2026-02-30", "end_date": "2026-03-01"}})
 	if err != nil || !result.IsError || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, "date") {
 		t.Fatalf("request did not reach the body tool: %v", err)
+	}
+}
+
+func TestStaticBearerMCP(t *testing.T) {
+	const token = "fixture-static-bearer"
+	t.Setenv("MCP_BEARER_TOKEN", token)
+	t.Setenv("XUNJI_BODY_KEY", "fixture-body")
+	cfg := fromEnv()
+	h, closeDB, err := cfg.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDB()
+
+	f := newOAuthFixture(t)
+	f.do(h, oauthRequest("GET", "/.well-known/oauth-authorization-server"), 404)
+	for _, value := range []string{"", "Bearer wrong", "Basic " + token} {
+		r := oauthRequest("POST", "/mcp")
+		r.Header.Set("Authorization", value)
+		f.do(h, r, 401)
+	}
+	if tools, err := mcpClient(t, h, token).ListTools(t.Context(), nil); err != nil || len(tools.Tools) != 3 {
+		t.Fatalf("static bearer tools: %v", err)
 	}
 }

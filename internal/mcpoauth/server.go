@@ -1,8 +1,10 @@
-// Package mcpoauth authorizes ChatGPT to access one Xunji account.
+// Package mcpoauth authenticates clients of the Xunji MCP endpoint.
 package mcpoauth
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -26,6 +28,7 @@ const (
 
 type Config struct {
 	Issuer, ClientID, ClientSecret, Email string
+	BearerToken                           string
 	Transport                             http.RoundTripper
 	AccountBinding                        string
 }
@@ -79,6 +82,7 @@ func (c Config) newServer(origin string, db *bolt.DB) *server {
 
 func (c Config) Mount(mux *http.ServeMux, origin string, db *bolt.DB, handler http.Handler) {
 	if !c.Enabled() {
+		handler = c.protect(handler, nil, "")
 		mux.Handle("/mcp", private(handler.ServeHTTP))
 		return
 	}
@@ -93,8 +97,32 @@ func (c Config) Mount(mux *http.ServeMux, origin string, db *bolt.DB, handler ht
 	mux.Handle("POST "+authPath, private(s.authorize))
 	mux.Handle("GET "+callbackPath, private(s.callback))
 	mux.Handle("POST "+tokenPath, private(s.token))
-	protected := auth.RequireBearerToken(s.verify, &auth.RequireBearerTokenOptions{ResourceMetadataURL: s.origin + metadataPath + "/mcp"})(handler)
+	protected := c.protect(handler, s.verify, s.origin+metadataPath+"/mcp")
 	mux.Handle("/mcp", private(protected.ServeHTTP))
+}
+
+func (c Config) protect(handler http.Handler, oauth auth.TokenVerifier, metadataURL string) http.Handler {
+	verify := oauth
+	if c.BearerToken != "" {
+		expected := sha256.Sum256([]byte(c.BearerToken))
+		verify = func(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error) {
+			actual := sha256.Sum256([]byte(token))
+			if subtle.ConstantTimeCompare(expected[:], actual[:]) == 1 {
+				return &auth.TokenInfo{UserID: "static-bearer"}, nil
+			}
+			if oauth == nil {
+				return nil, auth.ErrInvalidToken
+			}
+			return oauth(ctx, token, r)
+		}
+	}
+	if verify == nil {
+		return handler
+	}
+	return auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{
+		ResourceMetadataURL:    metadataURL,
+		AllowMissingExpiration: c.BearerToken != "",
+	})(handler)
 }
 
 func private(next http.HandlerFunc) http.HandlerFunc {
