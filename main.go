@@ -23,8 +23,9 @@ import (
 )
 
 type config struct {
-	origin, dir, addr                  string
-	movementNames                      []string
+	origin, dir, addr string
+	movementNames     []string
+	// Effective DSNs; the legacy variables may configure the stores separately.
 	customDatabaseURL, customNamespace string
 	stateDatabaseURL                   string
 	oauth                              mcpoauth.Config
@@ -36,6 +37,13 @@ func fromEnv() config {
 	cfg := config{origin: env("MCP_PUBLIC_ORIGIN"), dir: env("DATA_DIR"), addr: env("LISTEN_ADDR"),
 		oauth: mcpoauth.FromEnv(env), customDatabaseURL: env("XUNJI_CUSTOM_MOVEMENTS_DATABASE_URL"), customNamespace: env("XUNJI_CUSTOM_MOVEMENTS_NAMESPACE"), stateDatabaseURL: env("XUNJI_STATE_DATABASE_URL"),
 		keys: xunji.Keys{Train: env("XUNJI_TRAIN_KEY"), Food: env("XUNJI_FOOD_KEY"), Search: env("XUNJI_FOOD_SEARCH_KEY"), Body: env("XUNJI_BODY_KEY"), Template: env("XUNJI_TEMPLATE_KEY")}}
+	// Prefer a single shared database for all durable MCP state. When the
+	// new setting is absent, preserve the independently opted-in legacy
+	// stores so upgrading alone never switches an existing OAuth backend.
+	if dsn := env("XUNJI_DATABASE_URL"); dsn != "" {
+		cfg.customDatabaseURL = dsn
+		cfg.stateDatabaseURL = dsn
+	}
 	if cfg.dir == "" {
 		cfg.dir = "data"
 	}

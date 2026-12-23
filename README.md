@@ -117,16 +117,25 @@ the database is private. Protect storage and environment as private data.
 
 ### PostgreSQL state
 
-Set `XUNJI_STATE_DATABASE_URL` to a PostgreSQL DSN provided through a secret
+Set `XUNJI_DATABASE_URL` to a PostgreSQL DSN provided through a secret
 to share OAuth grants (including login and authorization codes, access and
-refresh token families), pending write previews and upstream rate limits across
-replicas. It can use the same PostgreSQL database as the custom movement
-registry; continue configuring `XUNJI_CUSTOM_MOVEMENTS_DATABASE_URL` and
-`XUNJI_CUSTOM_MOVEMENTS_NAMESPACE` for custom movements if enabled. The state
-database role needs permission to create its three tables and indexes and read/write
-their rows. The connection pool must allow at least two connections per replica.
-All replicas must use the same account credentials, OAuth settings, public origin,
-static bearer credential (if configured), and database URLs.
+refresh token families), pending write previews, upstream rate limits and
+custom movement identities across replicas. When templates are enabled, also
+set `XUNJI_CUSTOM_MOVEMENTS_NAMESPACE` to the existing stable account namespace.
+The database role needs permission to create the required tables and indexes
+and read/write their rows. The state connection pool must allow at least two
+connections per replica. All replicas must use the same account credentials,
+OAuth settings, public origin, static bearer credential (if configured), and
+database configuration.
+
+`XUNJI_DATABASE_URL` takes precedence for both stores. If it is unset, the
+deprecated `XUNJI_STATE_DATABASE_URL` and
+`XUNJI_CUSTOM_MOVEMENTS_DATABASE_URL` still work independently as before;
+upgrading alone does not move OAuth state to PostgreSQL. When both old
+settings already target the same database, replace them with the new setting
+using the same DSN and namespace; no data migration is needed. If the old
+settings point to different databases, migrate the relevant tables before
+switching to the common DSN.
 
 The server automatically creates `xunji_oauth_grants` (when OAuth is enabled),
 `xunji_pending_previews` and `xunji_upstream_quota`. OAuth token exchange is
@@ -171,7 +180,8 @@ For new, simple weighted templates, send a stable `client_id` and `movements` wi
 Choose official Chinese names from `xunji_list_movements` first. When the user
 explicitly wants an absent action, add an individual action to native `movement`
 with `name`, `custom: true` and its settings; do not supply or guess a key.
-Set `XUNJI_CUSTOM_MOVEMENTS_DATABASE_URL` and a stable, account-specific `XUNJI_CUSTOM_MOVEMENTS_NAMESPACE` to enable this feature. The server
+Set `XUNJI_DATABASE_URL` and a stable, account-specific
+`XUNJI_CUSTOM_MOVEMENTS_NAMESPACE` to enable this feature. The server
 allocates or reuses a key after explicit confirmation and sends native
 `key`/`label` to Xunji, preserving sets and rest. Template previews do not
 allocate keys. Existing actions still need the original synced identity.
@@ -182,10 +192,8 @@ Use a dedicated PostgreSQL database and role with permission to create the
 registry table. All replicas for this account use the same database and
 namespace; the database uniqueness constraint makes concurrent assignments
 reuse the same key. A different account must use a different namespace.
-Provision and protect the database URL as a secret. The custom registry only shares
-custom identities; use `XUNJI_STATE_DATABASE_URL` for OAuth and previews. It does not
-create a global exercise entry upstream or change workout-log and superset
-support.
+Provision and protect the database URL as a secret. The custom registry does not
+create a global exercise entry upstream or change workout-log and superset support.
 
 ### Change progression on an existing native template
 
