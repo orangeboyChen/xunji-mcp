@@ -11,10 +11,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func Handler(keys Keys, movementNames []string, customDB *CustomRegistry) http.Handler {
+func Handler(keys Keys, movementNames []string, customDB *CustomRegistry, shared *PostgresPreviewStore) http.Handler {
 	s := newService(keys)
 	s.movementNames = slices.Clone(movementNames)
 	s.customDB = customDB
+	s.shared = shared
 	return s.handler()
 }
 

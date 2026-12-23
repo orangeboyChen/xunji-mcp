@@ -50,6 +50,7 @@ type service struct {
 	client        *http.Client
 	logger        *slog.Logger
 	customDB      *CustomRegistry
+	shared        *PostgresPreviewStore
 	now           func() time.Time
 	mu            sync.Mutex
 	next          map[string]time.Time
@@ -108,8 +109,34 @@ func (s *service) call(ctx context.Context, endpoint string, p object) (any, err
 		return nil, err
 	}
 	bucket, interval := quota(endpoint, p)
-	cacheable := endpoint == getTrain || endpoint == getFood || endpoint == getBody || endpoint == plans || endpoint == search || endpoint == listMeals
+	cacheable := s.shared == nil && (endpoint == getTrain || endpoint == getFood || endpoint == getBody || endpoint == plans || endpoint == search || endpoint == listMeals)
 	hash := sha256.Sum256(append([]byte(endpoint), body...))
+	if s.shared != nil {
+		wait, err := s.shared.reserve(ctx, bucket, interval)
+		if err != nil {
+			return nil, err
+		}
+		if wait > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(wait):
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "application/json")
+		result, retry, err := s.fetch(req, endpoint)
+		if retry > 0 {
+			if rateErr := s.shared.deferQuota(ctx, bucket, retry); rateErr != nil {
+				return nil, rateErr
+			}
+		}
+		return result, err
+	}
 	s.mu.Lock()
 	now := s.now()
 	if hit := s.cache[hash]; hit.until.After(now) {

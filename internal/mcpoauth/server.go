@@ -15,7 +15,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
-	bolt "go.etcd.io/bbolt"
 	"golang.org/x/oauth2"
 )
 
@@ -60,10 +59,10 @@ type server struct {
 	upstream                       oauth2.Config
 	providers                      providerCache
 	client                         *http.Client
-	db                             *bolt.DB
+	db                             GrantStore
 }
 
-func (c Config) newServer(origin string, db *bolt.DB) *server {
+func (c Config) newServer(origin string, db GrantStore) *server {
 	origin = strings.TrimSuffix(origin, "/")
 	issuer := c.Issuer
 	return &server{
@@ -80,7 +79,7 @@ func (c Config) newServer(origin string, db *bolt.DB) *server {
 	}
 }
 
-func (c Config) Mount(mux *http.ServeMux, origin string, db *bolt.DB, handler http.Handler) {
+func (c Config) Mount(mux *http.ServeMux, origin string, db GrantStore, handler http.Handler) {
 	if !c.Enabled() {
 		handler = c.protect(handler, nil, "")
 		mux.Handle("/mcp", private(handler.ServeHTTP))
@@ -163,29 +162,12 @@ func (s *server) validParams(q url.Values) bool {
 }
 
 func (s *server) verify(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
-	hash := digest(token)
-	var info *auth.TokenInfo
-	err := s.db.View(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucket)
-		if b == nil {
-			return auth.ErrInvalidToken
-		}
-		return b.ForEach(func(_, value []byte) error {
-			var g grant
-			if err := json.Unmarshal(value, &g); err != nil {
-				return err
-			}
-			if g.Kind == "active" && g.Binding == s.binding && g.AccessHash == hash && g.ExpiresAt.After(time.Now()) && g.AccessUntil.After(time.Now()) {
-				info = &auth.TokenInfo{Expiration: g.AccessUntil, UserID: g.Hash}
-			}
-			return nil
-		})
-	})
+	g, err := s.db.access(ctx, s.binding, digest(token), time.Now())
 	if err != nil {
 		return nil, err
 	}
-	if info == nil {
+	if g.Hash == "" {
 		return nil, auth.ErrInvalidToken
 	}
-	return info, nil
+	return &auth.TokenInfo{Expiration: g.AccessUntil, UserID: g.Hash}, nil
 }

@@ -84,32 +84,58 @@ func (s *service) stage(ctx context.Context, owner, endpoint string, p object) (
 			return nil, err
 		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	now := s.now()
-	for k, v := range s.pending {
-		if !v.expires.After(now) && !v.busy {
-			delete(s.pending, k)
-		}
-	}
-	if len(s.pending) >= 32 {
-		return nil, errors.New("too many pending previews")
-	}
 	expires := now.Add(15 * time.Minute)
-	s.pending[id] = &preview{owner: owner, endpoint: endpoint, body: p, expires: expires, customKeys: customKeys}
+	v := &preview{owner: owner, endpoint: endpoint, body: p, expires: expires, customKeys: customKeys}
+	if s.shared != nil {
+		if err := s.shared.save(ctx, id, v, now); err != nil {
+			return nil, err
+		}
+	} else {
+		s.mu.Lock()
+		for k, v := range s.pending {
+			if !v.expires.After(now) && !v.busy {
+				delete(s.pending, k)
+			}
+		}
+		if len(s.pending) >= 32 {
+			s.mu.Unlock()
+			return nil, errors.New("too many pending previews")
+		}
+		s.pending[id] = v
+		s.mu.Unlock()
+	}
 	return object{"preview_id": id, "expires_at": expires, "changes": p, "dry_run_result": check, "status": "pending user confirmation"}, nil
 }
 
 func (s *service) confirm(ctx context.Context, owner string, input object) (any, error) {
 	id := text(input["preview_id"])
+	if input["confirmed"] != true {
+		return nil, errApproval
+	}
+	if s.shared != nil {
+		return s.shared.confirm(ctx, id, owner, s.now(), func(v *preview) (any, error) { return s.applyPreview(ctx, id, v) })
+	}
 	s.mu.Lock()
 	v := s.pending[id]
-	if input["confirmed"] != true || v == nil || v.busy || v.owner != owner || !v.expires.After(s.now()) {
+	if v == nil || v.busy || v.owner != owner || !v.expires.After(s.now()) {
 		s.mu.Unlock()
-		return nil, errors.New("explicit approval and an unused, unexpired preview from this connection are required")
+		return nil, errApproval
 	}
 	v.busy = true
 	s.mu.Unlock()
+	data, err := s.applyPreview(ctx, id, v)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err != nil {
+		v.busy = false
+		return nil, err
+	}
+	delete(s.pending, id)
+	return data, nil
+}
+
+func (s *service) applyPreview(ctx context.Context, id string, v *preview) (any, error) {
 	body := maps.Clone(v.body)
 	if v.endpoint == mutate {
 		body["mutation_id"] = id
@@ -123,6 +149,9 @@ func (s *service) confirm(ctx context.Context, owner string, input object) (any,
 	var data any
 	var err error
 	if len(v.customKeys) != 0 {
+		if s.customDB == nil {
+			return nil, errors.New("custom movement registry is unavailable")
+		}
 		var keys map[string]string
 		keys, err = s.customDB.resolve(ctx, v.customKeys)
 		if err == nil {
@@ -132,12 +161,6 @@ func (s *service) confirm(ctx context.Context, owner string, input object) (any,
 	if err == nil {
 		data, err = s.call(ctx, v.endpoint, body)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err != nil {
-		v.busy = false
-		return nil, err
-	}
-	delete(s.pending, id)
-	return data, nil
+
+	return data, err
 }

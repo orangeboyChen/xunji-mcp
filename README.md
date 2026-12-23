@@ -61,8 +61,9 @@ To rotate the static token, update the secret on both ends and restart Xunji MCP
    `OAUTH_ISSUER` to the exact HTTPS OIDC issuer (including its path if applicable),
    `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET` to the provider credentials and
    `OAUTH_ALLOWED_EMAIL` to the owner's exact verified address. All five are required for OAuth.
-3. Build and run a single instance. Persist the writable data directory for
-   UID 65532. The embedded bbolt store takes an exclusive file lock.
+3. Build and run the service. By default it is a single instance: persist the writable
+   data directory for UID 65532 because bbolt takes an exclusive file lock.
+   For shared state and multiple replicas, see [PostgreSQL state](#postgresql-state).
 
    ```sh
    docker build -t xunji-mcp:local .
@@ -109,8 +110,49 @@ The [Health Activity Relay](https://github.com/orangeboyChen/health-activity-rel
 OAuth flow uses S256 PKCE on both legs and rotates
 refresh tokens. Access tokens last up to one hour. Sessions last up to 30 days.
 Refresh token reuse revokes that session. Only credential digests are stored
-in `oauth.db`. To revoke all sessions, stop the service, remove that file and
-restart. Protect the volume and environment as private data.
+in `oauth.db` (default) or the shared PostgreSQL grants table. In local mode,
+stop the service and remove `oauth.db` to revoke all sessions. In PostgreSQL
+mode, remove the account's relevant grant records while the service is stopped;
+the database is private. Protect storage and environment as private data.
+
+### PostgreSQL state
+
+Set `XUNJI_STATE_DATABASE_URL` to a PostgreSQL DSN provided through a secret
+to share OAuth grants (including login and authorization codes, access and
+refresh token families), pending write previews and upstream rate limits across
+replicas. It can use the same PostgreSQL database as the custom movement
+registry; continue configuring `XUNJI_CUSTOM_MOVEMENTS_DATABASE_URL` and
+`XUNJI_CUSTOM_MOVEMENTS_NAMESPACE` for custom movements if enabled. The state
+database role needs permission to create its three tables and indexes and read/write
+their rows. The connection pool must allow at least two connections per replica.
+All replicas must use the same account credentials, OAuth settings, public origin,
+static bearer credential (if configured), and database URLs.
+
+The server automatically creates `xunji_oauth_grants` (when OAuth is enabled),
+`xunji_pending_previews` and `xunji_upstream_quota`. OAuth token exchange is
+serialized per account binding; a concurrent duplicate refresh revokes its
+family, as in local mode. Preview confirmation is bound to the original
+authenticated grant or static identity; a row lock prevents concurrent
+submission and retries retain the original upstream request ID. The payload
+contains private proposed training/meal/body/template changes and is removed on
+success or after expiry (15 minutes; cleanup runs at startup and every minute).
+Protect the database and its backups; never publish its contents. Upstream
+quota reservations are shared and the process-local read cache is disabled in
+shared mode to avoid stale cross-replica reads. Failure to initialize configured
+PostgreSQL blocks startup; database failures never fall back to an anonymous
+endpoint or the local store.
+
+For migration from bbolt, first deploy the new version without changing
+configuration if desired, then stop the old local-mode instance before setting
+the shared DSN. Switching stores intentionally requires one new OAuth sign-in
+and discards outstanding local previews; old grants are not imported or
+silently resurrected. Keep the existing PVC until shared-mode sign-in,
+refresh, preview/confirm and restart have been verified. After that,
+`DATA_DIR` only needs a writable ephemeral directory (the official movement
+catalog is refreshed on every startup). Replace the local PVC mount with an
+`emptyDir` and scale only replicas with identical settings. For rollback,
+stop shared-mode replicas before switching back; remove or securely retire
+old local OAuth state to avoid restoring previously revoked sessions.
 
 Use a preview tool first. Training edits require full data with the original
 local ID, timestamps, notes and all movements and sets. Use a single cardio
@@ -140,8 +182,8 @@ Use a dedicated PostgreSQL database and role with permission to create the
 registry table. All replicas for this account use the same database and
 namespace; the database uniqueness constraint makes concurrent assignments
 reuse the same key. A different account must use a different namespace.
-Provision and protect the database URL as a secret. This only shares custom
-identities, not the existing OAuth state or pending approvals. It does not
+Provision and protect the database URL as a secret. The custom registry only shares
+custom identities; use `XUNJI_STATE_DATABASE_URL` for OAuth and previews. It does not
 create a global exercise entry upstream or change workout-log and superset
 support.
 
@@ -180,9 +222,10 @@ current Xunji API before using this operation.
 Review the proposed changes in ChatGPT and explicitly approve before calling
 `xunji_confirm` with the returned `preview_id` and `confirmed: true`. Keep
 client-side write approvals enabled. The server checks the preview and, in OAuth mode, the grant, but cannot independently verify a human's chat message.
-Previews expire after 15 minutes or a restart. Retry an uncertain result
-using the same preview ID to preserve the upstream request ID. Check the app
-before initiating a new write. Reads may be cached for 60 seconds. Requests
+Previews expire after 15 minutes (also on restart in local mode). Retry an uncertain
+result using the same preview ID to preserve the upstream request ID. Check the app
+before initiating a new write. Reads may be cached for 60 seconds in local mode
+only; PostgreSQL mode shares quota reservations rather than read caches. Requests
 may wait up to 45 seconds for Xunji quotas. Dates use China Standard Time.
 
 ## Logs
