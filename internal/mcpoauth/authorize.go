@@ -9,7 +9,6 @@ import (
 	"slices"
 	"time"
 
-	bolt "go.etcd.io/bbolt"
 	"golang.org/x/oauth2"
 )
 
@@ -59,7 +58,7 @@ func (s *server) authorize(w http.ResponseWriter, r *http.Request) {
 	pending := grant{Hash: digest(state), Kind: "login", Binding: s.binding, ClientID: id, ClientState: q.Get("state"),
 		BrowserHash: digest(verifier), Challenge: q.Get("code_challenge"), Refresh: slices.Contains(doc.Grants, "refresh_token"),
 		ExpiresAt: time.Now().Add(10 * time.Minute)}
-	if err := s.save(pending); err != nil {
+	if err := s.save(r.Context(), pending); err != nil {
 		http.Error(w, "login unavailable", 503)
 		return
 	}
@@ -81,13 +80,16 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	// Consume the browser-bound login once, before contacting the provider.
 	var pending grant
-	err = s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucket)
-		pending = s.load(b, stateHash, "login")
+	err = s.db.update(r.Context(), s.binding, func(tx grantTx) error {
+		var err error
+		pending, err = s.load(tx, stateHash, "login")
+		if err != nil {
+			return err
+		}
 		if pending.BrowserHash != digest(cookie.Value) {
 			return errGrant
 		}
-		return b.Delete([]byte(stateHash))
+		return tx.delete(stateHash)
 	})
 	if err != nil {
 		http.Error(w, "invalid login", 400)
@@ -103,7 +105,7 @@ func (s *server) callback(w http.ResponseWriter, r *http.Request) {
 		Hash: digest(code), Binding: s.binding, Kind: "code", ClientID: pending.ClientID,
 		Challenge: pending.Challenge, Refresh: pending.Refresh, ExpiresAt: time.Now().Add(time.Minute),
 	}
-	if s.save(grant) != nil {
+	if s.save(r.Context(), grant) != nil {
 		http.Error(w, "authorization unavailable", 503)
 		return
 	}

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -14,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/orangeboyChen/xunji-mcp/internal/mcpoauth"
 	"github.com/orangeboyChen/xunji-mcp/internal/xunji"
 	bolt "go.etcd.io/bbolt"
@@ -23,6 +26,7 @@ type config struct {
 	origin, dir, addr                  string
 	movementNames                      []string
 	customDatabaseURL, customNamespace string
+	stateDatabaseURL                   string
 	oauth                              mcpoauth.Config
 	keys                               xunji.Keys
 }
@@ -30,7 +34,7 @@ type config struct {
 func fromEnv() config {
 	env := func(name string) string { return strings.TrimSpace(os.Getenv(name)) }
 	cfg := config{origin: env("MCP_PUBLIC_ORIGIN"), dir: env("DATA_DIR"), addr: env("LISTEN_ADDR"),
-		oauth: mcpoauth.FromEnv(env), customDatabaseURL: env("XUNJI_CUSTOM_MOVEMENTS_DATABASE_URL"), customNamespace: env("XUNJI_CUSTOM_MOVEMENTS_NAMESPACE"),
+		oauth: mcpoauth.FromEnv(env), customDatabaseURL: env("XUNJI_CUSTOM_MOVEMENTS_DATABASE_URL"), customNamespace: env("XUNJI_CUSTOM_MOVEMENTS_NAMESPACE"), stateDatabaseURL: env("XUNJI_STATE_DATABASE_URL"),
 		keys: xunji.Keys{Train: env("XUNJI_TRAIN_KEY"), Food: env("XUNJI_FOOD_KEY"), Search: env("XUNJI_FOOD_SEARCH_KEY"), Body: env("XUNJI_BODY_KEY"), Template: env("XUNJI_TEMPLATE_KEY")}}
 	if cfg.dir == "" {
 		cfg.dir = "data"
@@ -61,23 +65,81 @@ func (c config) open() (http.Handler, func() error, error) {
 		}
 		return nil
 	}
-	mcp := xunji.Handler(c.keys, c.movementNames, customDB)
+	// Keep the old single-instance backend unless explicitly opted into PG.
+	// An unreachable configured database must never silently fall back.
+	var pool *pgxpool.Pool
+	var shared *xunji.PostgresPreviewStore
+	var grants mcpoauth.GrantStore
+	var closeState = func() error { return nil }
+	c.oauth.AccountBinding = strings.Join([]string{c.keys.Train, c.keys.Food, c.keys.Search, c.keys.Body, c.keys.Template}, "\x00")
+	if c.stateDatabaseURL != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		var err error
+		pool, err = pgxpool.New(ctx, c.stateDatabaseURL)
+		if err != nil {
+			return nil, nil, errors.Join(errors.New("invalid shared state PostgreSQL configuration"), closeCustom())
+		}
+		fail := func(e error) (http.Handler, func() error, error) {
+			pool.Close()
+			return nil, nil, errors.Join(e, closeCustom())
+		}
+		sum := sha256.Sum256([]byte(strings.Join([]string{strings.TrimSuffix(c.origin, "/"), c.oauth.Issuer, c.oauth.ClientID, c.oauth.ClientSecret, c.oauth.Email, c.oauth.BearerToken, c.oauth.AccountBinding}, "\x00")))
+		shared, err = xunji.OpenPostgresPreviewStore(ctx, pool, hex.EncodeToString(sum[:]))
+		if err != nil {
+			return fail(err)
+		}
+		if c.oauth.Enabled() {
+			grants, err = mcpoauth.OpenPostgresStore(ctx, pool)
+			if err != nil {
+				return fail(err)
+			}
+		}
+		clean := func(ctx context.Context) {
+			now := time.Now()
+			err := shared.Prune(ctx, now)
+			if c.oauth.Enabled() {
+				err = errors.Join(err, mcpoauth.PrunePostgresGrants(ctx, pool, now))
+			}
+			if err != nil && ctx.Err() == nil {
+				slog.Warn("shared state expiry cleanup failed")
+			}
+		}
+		clean(ctx)
+		maintenance, stop := context.WithCancel(context.Background())
+		maintenanceDone := make(chan struct{})
+		go func() {
+			defer close(maintenanceDone)
+			t := time.NewTicker(time.Minute)
+			defer t.Stop()
+			for {
+				select {
+				case <-maintenance.Done():
+					return
+				case <-t.C:
+					ctx, cancel := context.WithTimeout(maintenance, 10*time.Second)
+					clean(ctx)
+					cancel()
+				}
+			}
+		}()
+		closeState = func() error { stop(); <-maintenanceDone; pool.Close(); return nil }
+	} else if c.oauth.Enabled() {
+		if err := os.MkdirAll(c.dir, 0700); err != nil {
+			return nil, nil, errors.Join(err, closeCustom())
+		}
+		db, err := bolt.Open(filepath.Join(c.dir, "oauth.db"), 0600, &bolt.Options{Timeout: time.Second})
+		if err != nil {
+			return nil, nil, errors.Join(err, closeCustom())
+		}
+		grants = mcpoauth.NewBoltStore(db)
+		closeState = db.Close
+	}
+	mcp := xunji.Handler(c.keys, c.movementNames, customDB, shared)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
-	if !c.oauth.Enabled() {
-		c.oauth.Mount(mux, c.origin, nil, mcp)
-		return mux, closeCustom, nil
-	}
-	if err := os.MkdirAll(c.dir, 0700); err != nil {
-		return nil, nil, errors.Join(err, closeCustom())
-	}
-	db, err := bolt.Open(filepath.Join(c.dir, "oauth.db"), 0600, &bolt.Options{Timeout: time.Second})
-	if err != nil {
-		return nil, nil, errors.Join(err, closeCustom())
-	}
-	c.oauth.AccountBinding = strings.Join([]string{c.keys.Train, c.keys.Food, c.keys.Search, c.keys.Body, c.keys.Template}, "\x00")
-	c.oauth.Mount(mux, c.origin, db, mcp)
-	return mux, func() error { return errors.Join(db.Close(), closeCustom()) }, nil
+	c.oauth.Mount(mux, c.origin, grants, mcp)
+	return mux, func() error { return errors.Join(closeState(), closeCustom()) }, nil
 }
 
 func serve(ctx context.Context, c config) error {

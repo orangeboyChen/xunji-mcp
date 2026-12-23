@@ -1,10 +1,10 @@
 package mcpoauth
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"mime"
 	"net/http"
@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	bolt "go.etcd.io/bbolt"
 	"golang.org/x/oauth2"
 )
 
@@ -30,55 +29,30 @@ type grant struct {
 	AccessUntil                         time.Time
 }
 
-var bucket = []byte("grants")
-
-func put(b *bolt.Bucket, g grant) error {
-	data, err := json.Marshal(g)
-	if err != nil {
-		return err
-	}
-	return b.Put([]byte(g.Hash), data)
-}
-
-func (s *server) save(g grant) error {
-	return s.db.Update(func(tx *bolt.Tx) error {
-		b, err := tx.CreateBucketIfNotExists(bucket)
-		if err != nil {
-			return err
-		}
+func (s *server) save(ctx context.Context, g grant) error {
+	return s.db.update(ctx, s.binding, func(tx grantTx) error {
 		if g.Kind == "login" {
-			var expired []string
-			if err := b.ForEach(func(k, v []byte) error {
-				var old grant
-				if err := json.Unmarshal(v, &old); err != nil {
-					return err
-				}
-				if !old.ExpiresAt.After(time.Now()) {
-					expired = append(expired, string(k))
-				}
-				return nil
-			}); err != nil {
+			n, err := tx.prune(time.Now())
+			if err != nil {
 				return err
 			}
-			for _, k := range expired {
-				if err := b.Delete([]byte(k)); err != nil {
-					return err
-				}
-			}
-			if b.Stats().KeyN >= 1024 {
+			if n >= 1024 {
 				return errors.New("grant limit reached")
 			}
 		}
-		return put(b, g)
+		return tx.put(g)
 	})
 }
 
-func (s *server) load(b *bolt.Bucket, hash, kind string) grant {
-	var g grant
-	if b == nil || json.Unmarshal(b.Get([]byte(hash)), &g) != nil || g.Kind != kind || g.Binding != s.binding || !g.ExpiresAt.After(time.Now()) {
-		return grant{}
+func (s *server) load(tx grantTx, hash, kind string) (grant, error) {
+	g, err := tx.get(hash)
+	if err != nil {
+		return grant{}, err
 	}
-	return g
+	if g.Kind != kind || g.Binding != s.binding || !g.ExpiresAt.After(time.Now()) {
+		return grant{}, nil
+	}
+	return g, nil
 }
 
 func digest(value string) string {
@@ -108,9 +82,9 @@ func (s *server) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var tokens map[string]any
-	err := s.db.Update(func(tx *bolt.Tx) error {
+	err := s.db.update(r.Context(), s.binding, func(tx grantTx) error {
 		var err error
-		tokens, err = s.exchange(tx.Bucket(bucket), q)
+		tokens, err = s.exchange(tx, q)
 		return err
 	})
 	switch {
@@ -123,7 +97,7 @@ func (s *server) token(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *server) exchange(b *bolt.Bucket, q url.Values) (map[string]any, error) {
+func (s *server) exchange(tx grantTx, q url.Values) (map[string]any, error) {
 	id := q.Get("client_id")
 	var g grant
 	var family string
@@ -132,11 +106,15 @@ func (s *server) exchange(b *bolt.Bucket, q url.Values) (map[string]any, error) 
 		if q.Get("redirect_uri") != callbackFor(id) || !verifierPattern.MatchString(verifier) {
 			return nil, errGrant
 		}
-		g = s.load(b, digest(q.Get("code")), "code")
+		var err error
+		g, err = s.load(tx, digest(q.Get("code")), "code")
+		if err != nil {
+			return nil, err
+		}
 		if g.ClientID != id || g.Challenge != oauth2.S256ChallengeFromVerifier(verifier) {
 			return nil, errGrant
 		}
-		if err := b.Delete([]byte(g.Hash)); err != nil {
+		if err := tx.delete(g.Hash); err != nil {
 			return nil, err
 		}
 		family = rand.Text()
@@ -151,14 +129,18 @@ func (s *server) exchange(b *bolt.Bucket, q url.Values) (map[string]any, error) 
 		if !ok {
 			return nil, errGrant
 		}
-		g = s.load(b, digest(family), "active")
+		var err error
+		g, err = s.load(tx, digest(family), "active")
+		if err != nil {
+			return nil, err
+		}
 		if g.ClientID != id || !g.Refresh {
 			return nil, errGrant
 		}
 		// The first random component identifies a secret family. Reuse of an
 		// earlier generation revokes the family, including its current access token.
 		if g.RefreshHash != digest(token) {
-			return nil, b.Delete([]byte(g.Hash))
+			return nil, tx.delete(g.Hash)
 		}
 	}
 	lifetime := min(time.Hour, time.Until(g.ExpiresAt))
@@ -171,5 +153,5 @@ func (s *server) exchange(b *bolt.Bucket, q url.Values) (map[string]any, error) 
 		g.RefreshHash = digest(token)
 		result["refresh_token"] = token
 	}
-	return result, put(b, g)
+	return result, tx.put(g)
 }

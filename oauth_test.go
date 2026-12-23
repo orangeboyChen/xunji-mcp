@@ -10,7 +10,9 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -198,11 +200,22 @@ func (f *oauthFixture) login(h http.Handler) string {
 }
 
 func TestMCPOAuth(t *testing.T) {
+	t.Run("bolt", func(t *testing.T) { testMCPOAuth(t, "") })
+	t.Run("postgres", func(t *testing.T) {
+		dsn := os.Getenv("XUNJI_TEST_POSTGRES_URL")
+		if dsn == "" {
+			t.Skip("requires a disposable PostgreSQL database")
+		}
+		testMCPOAuth(t, dsn)
+	})
+}
+
+func testMCPOAuth(t *testing.T, dsn string) {
 	f := newOAuthFixture(t)
 	const staticToken = "fixture-static-bearer"
 	f.config.BearerToken = staticToken
-	cfg := config{origin: publicMCPOrigin + "/", dir: t.TempDir(), oauth: f.config}
-	cfg.keys.Body = "synthetic"
+	cfg := config{origin: publicMCPOrigin + "/", dir: t.TempDir(), oauth: f.config, stateDatabaseURL: dsn}
+	cfg.keys.Body = "synthetic-" + rand.Text()
 	h, closeDB, err := cfg.open()
 	if err != nil {
 		t.Fatal(err)
@@ -453,5 +466,94 @@ func TestStaticBearerMCP(t *testing.T) {
 	}
 	if tools, err := mcpClient(t, h, token).ListTools(t.Context(), nil); err != nil || len(tools.Tools) != 3 {
 		t.Fatalf("static bearer tools: %v", err)
+	}
+}
+
+func TestPostgresOAuthAcrossReplicas(t *testing.T) {
+	dsn := os.Getenv("XUNJI_TEST_POSTGRES_URL")
+	if dsn == "" {
+		t.Skip("requires a disposable PostgreSQL database")
+	}
+	f := newOAuthFixture(t)
+	cfg := config{origin: publicMCPOrigin, dir: t.TempDir(), oauth: f.config, stateDatabaseURL: dsn}
+	cfg.keys.Body = "fixture-" + rand.Text()
+	a, closeA, err := cfg.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeA()
+	cfg.dir = t.TempDir()
+	b, closeB, err := cfg.open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeB()
+	// Exercise one authorization code on both instances at once.
+	race := func(q url.Values) (int, int, string, string) {
+		type result struct {
+			code            int
+			access, refresh string
+		}
+		ch := make(chan result, 2)
+		var wg sync.WaitGroup
+		for _, h := range []http.Handler{a, b} {
+			wg.Add(1)
+			go func(h http.Handler) {
+				defer wg.Done()
+				r := httptest.NewRequest("POST", "/.idp/token", strings.NewReader(q.Encode()))
+				r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				var data struct {
+					Access  string `json:"access_token"`
+					Refresh string `json:"refresh_token"`
+				}
+				if w.Code == 200 {
+					_ = json.Unmarshal(w.Body.Bytes(), &data)
+				}
+				ch <- result{w.Code, data.Access, data.Refresh}
+			}(h)
+		}
+		wg.Wait()
+		close(ch)
+		ok, rejected := 0, 0
+		access, refresh := "", ""
+		for x := range ch {
+			if x.code == 200 {
+				ok++
+				access, refresh = x.access, x.refresh
+			} else if x.code == 400 {
+				rejected++
+			}
+		}
+		return ok, rejected, access, refresh
+	}
+	v := oauth2.GenerateVerifier()
+	code := f.authorize(a, v, 302)
+	ok, rejected, access, refresh := race(codeParams(code, v))
+	if ok != 1 || rejected != 1 || access == "" || refresh == "" {
+		t.Fatalf("code consumption: %d successful, %d rejected", ok, rejected)
+	}
+	mcpClient(t, a, access)
+	mcpClient(t, b, access)
+	q := url.Values{"client_id": {chatID}, "grant_type": {"refresh_token"}, "refresh_token": {refresh}, "resource": {publicMCPOrigin + "/mcp"}}
+	ok, rejected, next, rotated := race(q)
+	if ok != 1 || rejected != 1 || next == access || rotated == refresh || next == "" {
+		t.Fatalf("refresh rotation: %d successful, %d rejected", ok, rejected)
+	}
+	// The replay of the old generation revokes the whole rotated family.
+	for _, h := range []http.Handler{a, b} {
+		r := httptest.NewRequest("POST", "/mcp", nil)
+		r.Header.Set("Authorization", "Bearer "+next)
+		f.do(h, r, 401)
+	}
+	q.Set("refresh_token", rotated)
+	f.exchange(b, q, 400)
+}
+
+func TestInvalidSharedStateConfiguration(t *testing.T) {
+	c := config{stateDatabaseURL: "postgres://%"}
+	if _, _, err := c.open(); err == nil || !strings.Contains(err.Error(), "shared state PostgreSQL configuration") {
+		t.Fatal(err)
 	}
 }
