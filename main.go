@@ -18,6 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/orangeboyChen/xunji-mcp/internal/mcpoauth"
+	"github.com/orangeboyChen/xunji-mcp/internal/mcpsidecar"
 	"github.com/orangeboyChen/xunji-mcp/internal/xunji"
 	bolt "go.etcd.io/bbolt"
 )
@@ -29,6 +30,9 @@ type config struct {
 	customDatabaseURL, customNamespace string
 	stateDatabaseURL                   string
 	oauth                              mcpoauth.Config
+	sidecar                            mcpsidecar.Config
+	sidecarErr                         error
+	quotaScope                         string
 	keys                               xunji.Keys
 }
 
@@ -37,6 +41,8 @@ func fromEnv() config {
 	cfg := config{origin: env("MCP_PUBLIC_ORIGIN"), dir: env("DATA_DIR"), addr: env("LISTEN_ADDR"),
 		oauth: mcpoauth.FromEnv(env), customDatabaseURL: env("XUNJI_CUSTOM_MOVEMENTS_DATABASE_URL"), customNamespace: env("XUNJI_CUSTOM_MOVEMENTS_NAMESPACE"), stateDatabaseURL: env("XUNJI_STATE_DATABASE_URL"),
 		keys: xunji.Keys{Train: env("XUNJI_TRAIN_KEY"), Food: env("XUNJI_FOOD_KEY"), Search: env("XUNJI_FOOD_SEARCH_KEY"), Body: env("XUNJI_BODY_KEY"), Template: env("XUNJI_TEMPLATE_KEY")}}
+	cfg.sidecar, cfg.sidecarErr = mcpsidecar.FromEnv(env)
+	cfg.quotaScope = env("XUNJI_QUOTA_SCOPE")
 	// Prefer a single shared database for all durable MCP state. When the
 	// new setting is absent, preserve the independently opted-in legacy
 	// stores so upgrading alone never switches an existing OAuth backend.
@@ -54,6 +60,15 @@ func fromEnv() config {
 }
 
 func (c config) open() (http.Handler, func() error, error) {
+	if c.sidecarErr != nil {
+		return nil, nil, c.sidecarErr
+	}
+	if err := c.sidecar.CheckKey(c.oauth.BearerToken); err != nil {
+		return nil, nil, err
+	}
+	if c.sidecar.Enabled() && c.oauth.Enabled() {
+		return nil, nil, errors.New("remove native OAUTH_* settings in sidecar mode")
+	}
 	if err := c.oauth.Validate(c.origin); err != nil {
 		return nil, nil, err
 	}
@@ -94,6 +109,9 @@ func (c config) open() (http.Handler, func() error, error) {
 		}
 		sum := sha256.Sum256([]byte(strings.Join([]string{strings.TrimSuffix(c.origin, "/"), c.oauth.Issuer, c.oauth.ClientID, c.oauth.ClientSecret, c.oauth.Email, c.oauth.BearerToken, c.oauth.AccountBinding}, "\x00")))
 		shared, err = xunji.OpenPostgresPreviewStore(ctx, pool, hex.EncodeToString(sum[:]))
+		if err == nil && c.quotaScope != "" {
+			err = shared.SetQuotaScope(c.quotaScope)
+		}
 		if err != nil {
 			return fail(err)
 		}
@@ -146,7 +164,11 @@ func (c config) open() (http.Handler, func() error, error) {
 	mcp := xunji.Handler(c.keys, c.movementNames, customDB, shared)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
-	c.oauth.Mount(mux, c.origin, grants, mcp)
+	if c.sidecar.Enabled() {
+		mux.Handle("/mcp", c.sidecar.Protect(c.oauth.BearerToken, mcp))
+	} else {
+		c.oauth.Mount(mux, c.origin, grants, mcp)
+	}
 	return mux, func() error { return errors.Join(closeState(), closeCustom()) }, nil
 }
 

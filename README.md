@@ -263,3 +263,33 @@ such as `v0.1.0` or select a major, minor or patch bump. The workflow repeats
 the checks, smoke-tests both native images, verifies the multi-platform
 manifest at `ghcr.io/orangeboychen/xunji-mcp:<version-without-v>` and creates
 a GitHub release with generated notes. Merging alone does not publish an image.
+
+
+## MCP authentication sidecar
+
+Route the public MCP endpoint and its OAuth discovery, authorization, token
+and client registration endpoints to [mcp-auth-sidecar](https://github.com/orangeboyChen/mcp-auth-sidecar).
+Direct the sidecar upstream to this application's private `/mcp` endpoint.
+Keep any non-MCP routes on their existing handlers.
+
+Set `MCP_SIDECAR_UPSTREAM_TOKEN` to a fresh secret of 32 or more bearer
+characters and set the same value as `UPSTREAM_AUTH_TOKEN` on the sidecar.
+Choose a different secret for each service, separate from its API key.
+Set `MCP_SIDECAR_PRINCIPAL` to the exact escaped owner principal returned
+by the sidecar, for example `local:owner` for an explicitly configured local
+login. For OIDC the value is Go `url.PathEscape("oidc:" + issuer + "\n" + subject)`,
+using the configured OIDC issuer and its verified subject. The configured
+principal is the only OAuth identity that can use this service.
+
+Remove the native MCP `OAUTH_*` settings from the business container.
+Keep `MCP_BEARER_TOKEN` for existing direct API-key clients. If clients reach
+the service through the sidecar, use `Mcp-Api-Key` for that same key instead
+of an OAuth bearer token. OAuth metadata is served by the sidecar.
+
+Keep the business DSN, movement namespace and Xunji service keys unchanged. The pending preview and quota tables stay in that database. Sidecar confirmations are bound to the OAuth grant, which survives token refresh. Start a new preview for a new grant. To retain the existing upstream cooldown namespace, set `XUNJI_QUOTA_SCOPE` to the current account's existing lowercase digest in `xunji_upstream_quota.scope`. Keep the same value on every replica and use a fresh scope for a different upstream account. Only quota lookups use this override.
+
+Reauthorize the MCP connection after cutover. The old native table
+`xunji_oauth_grants` stays in the previous database for rollback. To roll back,
+restore the former OAuth routing and configuration with their prior database
+before reconnecting clients. For the shared database and cleanup sequence,
+see the sidecar deployment guide.
