@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -44,31 +43,25 @@ func TestSharedDatabaseEnvironmentStartup(t *testing.T) {
 	if dsn == "" {
 		t.Skip("requires disposable PostgreSQL")
 	}
-	f := newOAuthFixture(t)
 	t.Setenv("XUNJI_DATABASE_URL", dsn)
 	t.Setenv("XUNJI_STATE_DATABASE_URL", "postgres://%")
 	t.Setenv("XUNJI_CUSTOM_MOVEMENTS_DATABASE_URL", "postgres://%")
 	t.Setenv("XUNJI_CUSTOM_MOVEMENTS_NAMESPACE", "shared-env-fixture")
 	t.Setenv("XUNJI_TEMPLATE_KEY", "fixture")
 	t.Setenv("DATA_DIR", t.TempDir())
+	t.Setenv("MCP_BEARER_TOKEN", "fixture-api-key")
 	c := fromEnv()
-	c.origin = publicMCPOrigin
-	c.oauth = f.config
-	h, closeDB, err := c.open()
+	_, closeDB, err := c.open()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer closeDB()
-	f.do(h, oauthRequest("POST", "/mcp"), 401)
-	if _, err := os.Stat(filepath.Join(c.dir, "oauth.db")); !os.IsNotExist(err) {
-		t.Fatal("shared state created local OAuth database", err)
-	}
 	pool, err := pgxpool.New(t.Context(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	for _, table := range []string{"xunji_custom_movements", "xunji_oauth_grants", "xunji_pending_previews", "xunji_upstream_quota"} {
+	for _, table := range []string{"xunji_custom_movements", "xunji_pending_previews", "xunji_upstream_quota"} {
 		var exists bool
 		if err := pool.QueryRow(t.Context(), "SELECT to_regclass($1) IS NOT NULL", table).Scan(&exists); err != nil || !exists {
 			t.Fatalf("missing shared table %s: %v", table, err)

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -11,41 +12,34 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/orangeboyChen/xunji-mcp/internal/mcpoauth"
-	"github.com/orangeboyChen/xunji-mcp/internal/mcpsidecar"
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/orangeboyChen/xunji-mcp/internal/xunji"
-	bolt "go.etcd.io/bbolt"
 )
 
 type config struct {
-	origin, dir, addr string
-	movementNames     []string
+	bearerToken, dir, addr string
+	movementNames          []string
 	// Effective DSNs; the legacy variables may configure the stores separately.
 	customDatabaseURL, customNamespace string
 	stateDatabaseURL                   string
-	oauth                              mcpoauth.Config
-	sidecar                            mcpsidecar.Config
-	sidecarErr                         error
 	quotaScope                         string
 	keys                               xunji.Keys
 }
 
 func fromEnv() config {
 	env := func(name string) string { return strings.TrimSpace(os.Getenv(name)) }
-	cfg := config{origin: env("MCP_PUBLIC_ORIGIN"), dir: env("DATA_DIR"), addr: env("LISTEN_ADDR"),
-		oauth: mcpoauth.FromEnv(env), customDatabaseURL: env("XUNJI_CUSTOM_MOVEMENTS_DATABASE_URL"), customNamespace: env("XUNJI_CUSTOM_MOVEMENTS_NAMESPACE"), stateDatabaseURL: env("XUNJI_STATE_DATABASE_URL"),
+	cfg := config{bearerToken: env("MCP_BEARER_TOKEN"), dir: env("DATA_DIR"), addr: env("LISTEN_ADDR"),
+		customDatabaseURL: env("XUNJI_CUSTOM_MOVEMENTS_DATABASE_URL"), customNamespace: env("XUNJI_CUSTOM_MOVEMENTS_NAMESPACE"), stateDatabaseURL: env("XUNJI_STATE_DATABASE_URL"),
 		keys: xunji.Keys{Train: env("XUNJI_TRAIN_KEY"), Food: env("XUNJI_FOOD_KEY"), Search: env("XUNJI_FOOD_SEARCH_KEY"), Body: env("XUNJI_BODY_KEY"), Template: env("XUNJI_TEMPLATE_KEY")}}
-	cfg.sidecar, cfg.sidecarErr = mcpsidecar.FromEnv(env)
 	cfg.quotaScope = env("XUNJI_QUOTA_SCOPE")
 	// Prefer a single shared database for all durable MCP state. When the
 	// new setting is absent, preserve the independently opted-in legacy
-	// stores so upgrading alone never switches an existing OAuth backend.
+	// stores when upgrading an existing deployment.
 	if dsn := env("XUNJI_DATABASE_URL"); dsn != "" {
 		cfg.customDatabaseURL = dsn
 		cfg.stateDatabaseURL = dsn
@@ -60,17 +54,8 @@ func fromEnv() config {
 }
 
 func (c config) open() (http.Handler, func() error, error) {
-	if c.sidecarErr != nil {
-		return nil, nil, c.sidecarErr
-	}
-	if err := c.sidecar.CheckKey(c.oauth.BearerToken); err != nil {
-		return nil, nil, err
-	}
-	if c.sidecar.Enabled() && c.oauth.Enabled() {
-		return nil, nil, errors.New("remove native OAUTH_* settings in sidecar mode")
-	}
-	if err := c.oauth.Validate(c.origin); err != nil {
-		return nil, nil, err
+	if c.bearerToken == "" {
+		return nil, nil, errors.New("MCP_BEARER_TOKEN is required")
 	}
 	var customDB *xunji.CustomRegistry
 	if c.customDatabaseURL != "" && c.keys.Template != "" {
@@ -92,9 +77,8 @@ func (c config) open() (http.Handler, func() error, error) {
 	// An unreachable configured database must never silently fall back.
 	var pool *pgxpool.Pool
 	var shared *xunji.PostgresPreviewStore
-	var grants mcpoauth.GrantStore
 	var closeState = func() error { return nil }
-	c.oauth.AccountBinding = strings.Join([]string{c.keys.Train, c.keys.Food, c.keys.Search, c.keys.Body, c.keys.Template}, "\x00")
+	accountBinding := strings.Join([]string{c.keys.Train, c.keys.Food, c.keys.Search, c.keys.Body, c.keys.Template}, "\x00")
 	if c.stateDatabaseURL != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
@@ -107,7 +91,7 @@ func (c config) open() (http.Handler, func() error, error) {
 			pool.Close()
 			return nil, nil, errors.Join(e, closeCustom())
 		}
-		sum := sha256.Sum256([]byte(strings.Join([]string{strings.TrimSuffix(c.origin, "/"), c.oauth.Issuer, c.oauth.ClientID, c.oauth.ClientSecret, c.oauth.Email, c.oauth.BearerToken, c.oauth.AccountBinding}, "\x00")))
+		sum := sha256.Sum256([]byte(strings.Join([]string{c.bearerToken, accountBinding}, "\x00")))
 		shared, err = xunji.OpenPostgresPreviewStore(ctx, pool, hex.EncodeToString(sum[:]))
 		if err == nil && c.quotaScope != "" {
 			err = shared.SetQuotaScope(c.quotaScope)
@@ -115,18 +99,9 @@ func (c config) open() (http.Handler, func() error, error) {
 		if err != nil {
 			return fail(err)
 		}
-		if c.oauth.Enabled() {
-			grants, err = mcpoauth.OpenPostgresStore(ctx, pool)
-			if err != nil {
-				return fail(err)
-			}
-		}
 		clean := func(ctx context.Context) {
 			now := time.Now()
 			err := shared.Prune(ctx, now)
-			if c.oauth.Enabled() {
-				err = errors.Join(err, mcpoauth.PrunePostgresGrants(ctx, pool, now))
-			}
 			if err != nil && ctx.Err() == nil {
 				slog.Warn("shared state expiry cleanup failed")
 			}
@@ -150,25 +125,19 @@ func (c config) open() (http.Handler, func() error, error) {
 			}
 		}()
 		closeState = func() error { stop(); <-maintenanceDone; pool.Close(); return nil }
-	} else if c.oauth.Enabled() {
-		if err := os.MkdirAll(c.dir, 0700); err != nil {
-			return nil, nil, errors.Join(err, closeCustom())
-		}
-		db, err := bolt.Open(filepath.Join(c.dir, "oauth.db"), 0600, &bolt.Options{Timeout: time.Second})
-		if err != nil {
-			return nil, nil, errors.Join(err, closeCustom())
-		}
-		grants = mcpoauth.NewBoltStore(db)
-		closeState = db.Close
 	}
 	mcp := xunji.Handler(c.keys, c.movementNames, customDB, shared)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) })
-	if c.sidecar.Enabled() {
-		mux.Handle("/mcp", c.sidecar.Protect(c.oauth.BearerToken, mcp))
-	} else {
-		c.oauth.Mount(mux, c.origin, grants, mcp)
+	expected := sha256.Sum256([]byte(c.bearerToken))
+	verify := func(_ context.Context, token string, r *http.Request) (*auth.TokenInfo, error) {
+		actual := sha256.Sum256([]byte(token))
+		if len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare(expected[:], actual[:]) != 1 {
+			return nil, auth.ErrInvalidToken
+		}
+		return &auth.TokenInfo{UserID: "static-bearer"}, nil
 	}
+	mux.Handle("/mcp", auth.RequireBearerToken(verify, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(mcp))
 	return mux, func() error { return errors.Join(closeState(), closeCustom()) }, nil
 }
 
@@ -198,7 +167,7 @@ func serveWithMovementCatalog(ctx context.Context, c config, refresh func(contex
 	defer closeDB()
 	srv := &http.Server{Addr: c.addr, Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 90 * time.Second}
 	done := make(chan error, 1)
-	slog.InfoContext(ctx, "starting xunji MCP server", "addr", c.addr, "oauth_enabled", c.oauth.Enabled())
+	slog.InfoContext(ctx, "starting xunji MCP server", "addr", c.addr)
 	go func() { done <- srv.ListenAndServe() }()
 	select {
 	case err := <-done:
