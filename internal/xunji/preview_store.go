@@ -16,6 +16,7 @@ import (
 type PostgresPreviewStore struct {
 	pool         *pgxpool.Pool
 	scope        string
+	quotaScope   string
 	confirmSlots chan struct{}
 }
 
@@ -54,7 +55,7 @@ func OpenPostgresPreviewStore(ctx context.Context, pool *pgxpool.Pool, scope str
 	if err = tx.Commit(ctx); err != nil {
 		return nil, errPreviewDB
 	}
-	return &PostgresPreviewStore{pool: pool, scope: scope, confirmSlots: make(chan struct{}, min(4, int(pool.Config().MaxConns)-1))}, nil
+	return &PostgresPreviewStore{pool: pool, scope: scope, quotaScope: scope, confirmSlots: make(chan struct{}, min(4, int(pool.Config().MaxConns)-1))}, nil
 }
 
 // Prune removes expired payloads and idle quota reservations, without waiting for

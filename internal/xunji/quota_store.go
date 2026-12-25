@@ -11,6 +11,16 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// SetQuotaScope preserves the upstream account's cooldowns across a change
+// of the MCP authentication configuration. Set it before serving requests.
+func (s *PostgresPreviewStore) SetQuotaScope(value string) error {
+	if decoded, err := hex.DecodeString(value); err != nil || len(decoded) != sha256.Size || value != hex.EncodeToString(decoded) {
+		return errors.New("XUNJI_QUOTA_SCOPE must be a lowercase SHA-256 hex digest")
+	}
+	s.quotaScope = value
+	return nil
+}
+
 func quotaKey(bucket string) string {
 	d := sha256.Sum256([]byte(bucket))
 	return hex.EncodeToString(d[:])
@@ -26,7 +36,7 @@ func (s *PostgresPreviewStore) reserve(ctx context.Context, bucket string, inter
 	SET next_at=greatest(xunji_upstream_quota.next_at,clock_timestamp())+make_interval(secs=>$3)
 	WHERE xunji_upstream_quota.next_at<=clock_timestamp()+interval '45 seconds'
 	RETURNING extract(epoch FROM (next_at-clock_timestamp()))::double precision-$3`,
-		s.scope, quotaKey(bucket), interval.Seconds()).Scan(&seconds)
+		s.quotaScope, quotaKey(bucket), interval.Seconds()).Scan(&seconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, errors.New("rate limited, wait before retrying")
 	}
@@ -41,7 +51,7 @@ func (s *PostgresPreviewStore) deferQuota(ctx context.Context, bucket string, de
 	VALUES($1,$2,clock_timestamp()+make_interval(secs=>$3))
 	ON CONFLICT(scope,bucket) DO UPDATE
 	SET next_at=greatest(xunji_upstream_quota.next_at,clock_timestamp()+make_interval(secs=>$3))`,
-		s.scope, quotaKey(bucket), delay.Seconds())
+		s.quotaScope, quotaKey(bucket), delay.Seconds())
 	if err != nil {
 		return errPreviewDB
 	}

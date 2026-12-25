@@ -283,3 +283,29 @@ func TestSharedStateFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestShareQuotaAcrossAuthenticationScopes(t *testing.T) {
+	original, _ := pgPreviewFixture(t)
+	other := sha256.Sum256([]byte(rand.Text()))
+	replacement, err := OpenPostgresPreviewStore(t.Context(), original.pool, hex.EncodeToString(other[:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = replacement.SetQuotaScope(original.scope); err != nil {
+		t.Fatal(err)
+	}
+	if err = replacement.SetQuotaScope("invalid-scope"); err == nil {
+		t.Fatal("invalid quota scope accepted")
+	}
+	const bucket = "fixture-cutover"
+	if err = original.deferQuota(t.Context(), bucket, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	wait, err := replacement.reserve(t.Context(), bucket, time.Second)
+	if err != nil || wait < 5*time.Second {
+		t.Fatalf("existing cooldown was lost: %v %v", wait, err)
+	}
+	if replacement.scope == original.scope {
+		t.Fatal("quota override changed preview ownership scope")
+	}
+}

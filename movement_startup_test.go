@@ -39,7 +39,7 @@ func TestServeLifecycleAndStartupErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, cancel = context.WithCancel(t.Context())
-	c := config{dir: t.TempDir(), addr: "127.0.0.1:0"}
+	c := config{dir: t.TempDir(), addr: "127.0.0.1:0", bearerToken: "fixture"}
 	c.keys.Template = "fixture"
 	err := serveWithMovementCatalog(ctx, c, func(ctx context.Context, _ string) ([]string, error) {
 		cancel()
@@ -58,8 +58,8 @@ func TestServeLifecycleAndStartupErrors(t *testing.T) {
 	if err = serveWithMovementCatalog(t.Context(), c, func(context.Context, string) ([]string, error) { return []string{"杠铃卧推"}, nil }); err == nil {
 		t.Fatal("invalid listen address accepted")
 	}
-	c.oauth.ClientID = "incomplete"
+	c.bearerToken = ""
 	if err = serveWithMovementCatalog(t.Context(), c, func(context.Context, string) ([]string, error) { return []string{"杠铃卧推"}, nil }); err == nil {
-		t.Fatal("invalid OAuth should fail startup")
+		t.Fatal("missing API key should fail startup")
 	}
 }
